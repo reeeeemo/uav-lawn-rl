@@ -7,102 +7,123 @@ from utils.perlin import PerlinNoise
 
 class Grid:
     """
-        n x m grid for terrain generation.
+        [n x m] grid given a polygon boundary.
+
+        Supports batching, object generation, and heightmaps for both ground and tree canopies.
     """
-    def __init__(self, polygon: np.ndarray):
-        self.objects = []
-        self._obj_xy = np.empty((0, 2), dtype=np.float32)
+    def __init__(self, polygon: np.ndarray, max_n_objs: int):
+        if polygon.ndim != 3:
+            raise ValueError("Inputted Polygon must be batched!")
+            return
+
+        self.max_objs = max_n_objs
+        self.n_envs = polygon.shape[0]
+        self.num_objs = np.full((self.n_envs,), self.max_objs)
+        self._obj_xy = np.zeros((self.n_envs, self.max_objs, 2), dtype=np.float32)
         self.cell_size = 3
 
         ### create fishnet grid of polygon ###
         self.polygon = polygon
-        self.xmin, self.ymin = polygon.min(axis=0)
-        self.xmax, self.ymax = polygon.max(axis=0)
+        self.xmins, self.ymins = polygon.min(axis=1).T
+        self.xmaxs, self.ymaxs = polygon.max(axis=1).T
 
-        self.n_cols = int(np.ceil((self.xmax - self.xmin) / self.cell_size))
-        self.n_rows = int(np.ceil((self.ymax - self.ymin) / self.cell_size))
+        self.n_cols = int(np.ceil(((self.xmaxs - self.xmins) / self.cell_size).max()))
+        self.n_rows = int(np.ceil(((self.ymaxs - self.ymins) / self.cell_size).max()))
 
         # starts from bottom left #
-        X, Y = np.meshgrid(
-            self.xmin + np.arange(self.n_cols) * self.cell_size,
-            self.ymin + np.arange(self.n_rows) * self.cell_size, indexing='xy'
-        )
+        X = self.xmins[:, None, None] + np.arange(self.n_cols)[None, None, :] * self.cell_size
+        Y = self.ymins[:, None, None] + np.arange(self.n_rows)[None, :, None] * self.cell_size
+        X = np.broadcast_to(X, (self.n_envs, self.n_rows, self.n_cols))
+        Y = np.broadcast_to(Y, (self.n_envs, self.n_rows, self.n_cols))
 
         ### generate cells, cells inside the polygon, uncertainty values ###
-        self.cells = np.vstack([Y.ravel(), X.ravel()])  # lower left corner of each cell
-        self.filter = CertaintyKalmanFilter((self.n_rows, self.n_cols), R=0.5)
+        self.cells = np.stack([Y, X], axis=-1)  # lower left corner of each cell
+        self.filter = CertaintyKalmanFilter((self.n_envs, self.n_rows, self.n_cols), R=0.5)
 
-        self.polygon_path = Path(self.polygon)
+        self.polygon_path = [Path(p) for p in self.polygon]
         self.inside_cells = np.array([
-            self.polygon_path.intersects_bbox(Bbox.from_bounds(x, y, self.cell_size, self.cell_size))
-            for x, y in zip(X.ravel(), Y.ravel())
-        ]).reshape(self.n_rows, self.n_cols)
+            self.polygon_path[k].intersects_bbox(Bbox.from_bounds(x, y, self.cell_size, self.cell_size))
+            for k in range(self.n_envs)
+            for x, y in zip(X[k].ravel(), Y[k].ravel())
+        ]).reshape(self.n_envs, self.n_rows, self.n_cols)
 
         ### heightmap variables ###
         self.noiser = PerlinNoise(seed=5)
-        self.terrain_amp = 0
-        self.terrain_freq = 0
-        self.cell_heights = np.zeros((self.n_rows, self.n_cols))
+        self.terrain_amp = np.zeros(self.n_envs, dtype=np.float32)
+        self.terrain_freq = np.zeros(self.n_envs, dtype=np.float32)
+        self.cell_heights = np.zeros((self.n_envs, self.n_rows, self.n_cols))
 
         ### generate cell centers ###
-        rr_, cc_ = np.mgrid[0:self.n_rows, 0:self.n_cols]
-        self.cell_rows, self.cell_cols = rr_[self.inside_cells], cc_[self.inside_cells]
-        cell_cx = X + self.cell_size / 2
-        cell_cy = Y + self.cell_size / 2
-        self.cell_centers = np.column_stack([cell_cx[self.inside_cells], cell_cy[self.inside_cells]])
-        self._all_centers = np.column_stack([cell_cx.ravel(), cell_cy.ravel()])
+        self.cell_cx = X + self.cell_size / 2
+        self.cell_cy = Y + self.cell_size / 2
+        self._all_centers = np.stack([self.cell_cx, self.cell_cy], axis=-1).reshape(self.n_envs, -1, 2)
+
+        self.reset()
         
-    def reset(self):
+    def reset(self, i: list[int] = None):
         """Reset all variables and re-generate gridmap."""
-        self.filter.reset()
-        self.objects = []
-        self.noiser.reset(seed=np.random.randint(0, 100_000))
-        self.terrain_amp = np.random.uniform(0.0, 5.0)
-        self.terrain_freq = np.random.uniform(1/40, 1/10)
+        if i is None:
+            i = np.arange(0, self.n_envs)
+        self.filter.reset(i)
 
-        self.cell_heights = self.noiser.noise(
-            self._all_centers,
-            amplitude=self.terrain_amp,
-            frequency=self.terrain_freq,
-        ).reshape(self.n_rows, self.n_cols)
+        self.num_objs[i] = np.random.randint(15, self.max_objs+1, (len(i),), dtype=int)
+        self.generate_objects(i)
 
-    def generate_objects(self, obj_type: str, num_objs: int):
-        """Generates object type within the polygon boundaries."""
-        for _ in range(num_objs):
-            while True:
-                rand_x = np.random.uniform(self.xmin, self.xmax)
-                rand_y = np.random.uniform(self.ymin, self.ymax)
+        for k in i:
+            self.noiser.reset(seed=np.random.randint(0, 100_000))
+            self.terrain_amp[k] = np.random.uniform(0.0, 5.0)
+            self.terrain_freq[k] = np.random.uniform(1/40, 1/10)
 
-                if self.polygon_path.contains_point((rand_x, rand_y)):
-                    break
-            self.objects.append([obj_type, (rand_x, rand_y)])
-        self._obj_xy = np.array([xy for _, xy in self.objects], dtype=np.float32)
+            self.cell_heights[k] = self.noiser.noise(
+                self._all_centers[k],
+                amplitude=self.terrain_amp[k],
+                frequency=self.terrain_freq[k],
+            ).reshape(self.n_rows, self.n_cols)
+
+    def generate_objects(self, i: list[int] = None):
+        """Generates objects within the polygon boundaries."""
+        if i is None:
+            i = np.arange(0, self.n_envs)
+        n_i = len(i)
+        score = np.where(self.inside_cells[i], np.random.rand(n_i, self.n_rows, self.n_cols), np.inf)
+        flat = np.argsort(score.reshape(n_i, -1), axis=1)[:, :self.max_objs]
+        cx, cy = self.cell_cx[i].reshape(n_i, -1), self.cell_cy[i].reshape(n_i, -1)
+        xy = (
+            np.stack([np.take_along_axis(cx, flat, 1), np.take_along_axis(cy, flat, 1)], -1) + 
+            np.random.uniform(-self.cell_size / 2, self.cell_size / 2, (n_i, self.max_objs, 2))
+        )
+        xy[np.arange(self.max_objs) >= self.num_objs[i, None]] = np.nan
+        self._obj_xy[i] = xy
             
-    def update_certainties(self, rows, cols, detected: int, noise=None):
-        return self.filter.step(rows, cols, detected, R=noise)
+    def update_certainties(self, idx, detected: int, noise=None):
+        return self.filter.step(z=detected, i=idx, R=noise)
     
-    def get_cur_cell(self, x, y):
+    def get_cur_cell(self, x, y, i: list[int] = None):
+        if i is None:
+            i = np.arange(0, self.n_envs)
+
         x, y = np.atleast_1d(x), np.atleast_1d(y)
-        cols = ((x - self.xmin) // self.cell_size).astype(int)
-        rows = ((y - self.ymin) // self.cell_size).astype(int)
+        shape = (-1,) + (1,) * (x.ndim - 1)
+        xmin, ymin = np.reshape(self.xmins[i], shape), np.reshape(self.ymins[i], shape)
+        cols = ((x - xmin) // self.cell_size).astype(int)
+        rows = ((y - ymin) // self.cell_size).astype(int)
         valid = (rows >= 0) & (rows < self.n_rows) & (cols >= 0) & (cols < self.n_cols)
         return rows, cols, valid
 
-    def plot(self):
+    def plot(self, idx: int = 0):
         """Showcase a plotted figure of grid, polygon, and placed objects w/certainty principle."""
         ### plot fishnet grid ###
         fig, ax = plt.subplots(figsize=(4, 3))
-        xe = self.xmin + np.arange(self.n_cols + 1) * self.cell_size
-        ye = self.ymin + np.arange(self.n_rows + 1) * self.cell_size
-        mask = self.inside_cells.ravel()
-        ax.scatter(*(self.cells[:, mask])[::-1], linewidths=0.01)
-        ax.pcolormesh(xe, ye, self.certainties, edgecolors='k', alpha=0.5)
-        ax.fill(*self.polygon.T, alpha=0.3)
+        xe = self.xmins[idx] + np.arange(self.n_cols + 1) * self.cell_size
+        ye = self.ymins[idx] + np.arange(self.n_rows + 1) * self.cell_size
+        pts = self.cells[idx][self.inside_cells[idx]]
+        ax.scatter(pts[:, 1], pts[:, 0], linewidths=0.01)
+        ax.pcolormesh(xe, ye, self.certainties[idx], edgecolors='k', alpha=0.5)
+        ax.fill(*self.polygon[idx].T, alpha=0.3)
 
         ### scatter objects ###
-        for obj_type, xy in self.objects:
-            obj_color = 'green' if obj_type == 'tree' else 'red'
-            ax.plot(*xy, marker='o', color=obj_color, linestyle='none')
+        obj = self._obj_xy[idx]
+        ax.plot(obj[:, 0], obj[:, 1], marker='o', color='g', linestyle='none')
         return fig
 
     @property
@@ -117,20 +138,25 @@ class Grid:
     def obj_xy(self):
         return self._obj_xy
 
-    def height(self, x, y, radius):
+    def height(self, x, y, radius, i: list[int] = None):
         """Get maximum height of ground in a radius."""
-        r, c, _ = self.get_cur_cell(x, y)
-        r = np.clip(r, 0, self.n_rows-1)
-        c = np.clip(c, 0, self.n_cols-1)
+        if i is None:
+            i = np.arange(0, self.n_envs)
 
-        k = int(np.ceil(radius / self.cell_size))
-        window = self.cell_heights[
-            max(r[0]-k, 0) : r[0]+k+1,
-            max(c[0]-k, 0) : c[0]+k+1
-        ]
-        return window.max()
+        x, y, rad = np.atleast_1d(x), np.atleast_1d(y), np.atleast_1d(radius)
+        r, c, _ = self.get_cur_cell(x, y, i)
+        r = np.clip(r, 0, self.n_rows-1)[:, None, None]
+        c = np.clip(c, 0, self.n_cols-1)[:, None, None]
+
+        k = np.ceil(rad / self.cell_size)[:, None, None]
+        rr = np.arange(self.n_rows)[None, :, None]
+        cc = np.arange(self.n_cols)[None, None, :]
+        window = (np.abs(rr - r) <= k) & (np.abs(cc - c) <= k)
+        heights = self.cell_heights[i].reshape(-1, self.n_rows, self.n_cols)
+        return np.where(window, heights, -np.inf).max(axis=(1, 2))
 
 
 if __name__ == "__main__":
-    grid = Grid(np.array([[0,0],[30,5],[25,20],[5,15]], dtype=np.float32))
+    grid = Grid(np.array([[[0,0],[30,5],[25,20],[5,15]]], dtype=np.float32), 40)
     grid.plot()
+    plt.show(block=True)

@@ -6,19 +6,24 @@ class CertaintyKalmanFilter:
     def __init__(self, shape: tuple, R: float = 0.5):
         self.shape = shape
         self.R = R
-        self.reset()
-    
-    def step(self, rows, cols, z: float, R=None):
-        R = self.R if R is None else R
-        P = self.P[rows, cols]
-        K = P / (P + R)
-        self.x[rows, cols] += K * (z - self.x[rows, cols])
-        self.P[rows, cols] = (1 - K) * P
-        return self.x[rows, cols]
-    
-    def reset(self):
         self.P = np.ones(self.shape, dtype=np.float32)
         self.x = np.full(self.shape, 0.5, dtype=np.float32)
+    
+    def step(self, z: float, i: list[int] = None, R=None):
+        if i is None:
+            i = np.arange(0, self.shape[0])
+        R = self.R if R is None else R
+        P = self.P[i]
+        K = P / (P + R)
+        self.x[i] += K * (z - self.x[i])
+        self.P[i] = (1 - K) * P
+        return self.x[i]
+    
+    def reset(self, i: list[int] = None):
+        if i is None:
+            i = np.arange(0, self.shape[0])
+        self.P[i] = 1.0
+        self.x[i] = 0.5
         
 if __name__ == "__main__":
     f = CertaintyKalmanFilter((1,1))
@@ -30,7 +35,7 @@ if __name__ == "__main__":
         f = CertaintyKalmanFilter((1,1), R=R)
         conf, belief = [], []
         for _ in range(looks):
-            f.step(0, 0, z=z)
+            f.step(i=(0, 0), z=z)
             conf.append(1.0 - float(f.P[0, 0]))
             belief.append(float(f.x[0, 0]))
         return conf, belief

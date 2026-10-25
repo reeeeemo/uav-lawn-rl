@@ -29,7 +29,7 @@ def run_rollouts(model, env, save_path: Path, n_rollouts: int = 10):
     """Run n amount of rollouts of the given environment and policy."""
     max_ep_len = env.ep_limit
     for n_roll in range(n_rollouts):
-        g = env.venv._grids[0]
+        g = env.venv._grid
         traj = np.zeros((max_ep_len, 3), dtype=np.float32)
         conf = np.zeros((max_ep_len, g.n_rows, g.n_cols), dtype=np.float32)
         obs, done, ep_len = env.reset(), False, 0
@@ -41,14 +41,14 @@ def run_rollouts(model, env, save_path: Path, n_rollouts: int = 10):
             obs, rew ,done, infos = env.step(act)
 
             traj[ep_len] = infos[0]["terminal_global_observation"] if done[0] else env.drone_pos[0]
-            conf[ep_len] = infos[0]["terminal_confidence"] if done[0] else g.confidence
+            conf[ep_len] = infos[0]["terminal_confidence"] if done[0] else g.confidence[0]
             ep_len += 1
             total_rew += rew
 
         xe, ye = [], []
         if done[0]:
-            xe = g.xmin + np.arange(g.n_cols + 1) * g.cell_size
-            ye = g.ymin + np.arange(g.n_rows + 1) * g.cell_size
+            xe = g.xmins[0] + np.arange(g.n_cols + 1) * g.cell_size
+            ye = g.ymins[0] + np.arange(g.n_rows + 1) * g.cell_size
 
         n_save_path = str(save_path / f"rollout_{n_roll:03d}.npz")
         np.savez_compressed(
@@ -56,7 +56,7 @@ def run_rollouts(model, env, save_path: Path, n_rollouts: int = 10):
             traj = traj[:ep_len], 
             conf = conf[:ep_len], 
             xe=xe, ye=ye,
-            obstacles = g.obj_xy
+            obstacles = g.obj_xy[0]
         )
         print(f"Episode ended: step={ep_len}. rew={total_rew.item()}\n\n")
         print(f"Reason for termination: {infos[0]['termination_reason']}")
@@ -82,7 +82,7 @@ def main():
         DroneEnv(
             init_polygon=init_poly, 
             num_envs=1, 
-            num_objs=40
+            max_objs=40
         )
     )
     env.training = False

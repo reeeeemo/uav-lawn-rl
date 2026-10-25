@@ -21,7 +21,7 @@ class DroneEnv(VecEnv):
 
     Allows for multiple environments.
     """
-    def __init__(self, init_polygon: np.ndarray, num_envs: int = 10, num_objs: int = 40):
+    def __init__(self, init_polygon: np.ndarray, num_envs: int = 10, max_objs: int = 40):
         self.wrapper = Drone(num_envs)
 
         ### PPO OBS / ACTION VARS ###
@@ -29,7 +29,7 @@ class DroneEnv(VecEnv):
         self.acts_size = 4
         self.num_envs = num_envs
         self.ep_limit = 1500
-        self.num_objs = num_objs
+        self.max_objs = max_objs
 
         self._obs = np.zeros((self.num_envs, self.obs_size), dtype=np.float32)
         self._drone_pos = np.zeros((self.num_envs, 3), dtype=np.float32)
@@ -65,17 +65,14 @@ class DroneEnv(VecEnv):
         self._prev_dist = np.zeros((self.num_envs,), dtype=np.float32)
         self._cur_episodes = np.zeros((self.num_envs,), dtype=np.int16)
         self._info_gain = np.zeros(self.num_envs, dtype=np.float32)
-        self._confs = [None] * self.num_envs
-        self._visible_objs = np.zeros((self.num_envs, self.num_objs), dtype=bool)
+        self._visible_objs = np.zeros((self.num_envs, self.max_objs), dtype=bool)
 
         # setup grid environment
-        self._grids = [Grid(polygon=init_polygon) for _ in range(self.num_envs)]
-        self._cur_cell = np.zeros((self.num_envs, 2), dtype=np.float32)
-        self._field_center = init_polygon.mean(axis=0).astype(np.float32)
-        for i, g in enumerate(self._grids):
-            g.generate_objects("tree", self.num_objs//2)
-            g.generate_objects("rock", self.num_objs//2)
-            self._cur_cell[i] = g.polygon.min(axis=0)
+        if init_polygon.ndim == 2:
+            init_polygon = np.repeat(init_polygon[None], num_envs, axis=0)
+        self._grid = Grid(polygon=init_polygon, max_n_objs=self.max_objs)
+        self._cur_cell = np.stack([self._grid.xmins, self._grid.ymins], axis=1).astype(np.float32) 
+        self._field_center = init_polygon.mean(axis=1).astype(np.float32)
         self._d_floor = np.zeros((self.num_envs,), dtype=np.float32)
 
         self._camera = Camera()
@@ -117,7 +114,7 @@ class DroneEnv(VecEnv):
                 "r": float(np.sum(self._rewards[k])),
                 "l": len(self._rewards[k])
             }
-            info[k]["terminal_confidence"] = self._grids[k].confidence.copy()
+            info[k]["terminal_confidence"] = self._grid.confidence[k].copy()
 
         done_arr = self._done.copy()
         self.reset(np.where(self._done)[0])
@@ -141,14 +138,15 @@ class DroneEnv(VecEnv):
         ### RESET GRID, WORLD VARS ###
         for k in i:
             self._rewards[k] = []
-            self._cur_cell[k] = self._grids[k].polygon.min(axis=0)
-            self._grids[k].reset()
-            self._grids[k].generate_objects("tree", self.num_objs//2)
-            self._grids[k].generate_objects("rock", self.num_objs//2)
+        self._cur_cell[i] = np.stack([self._grid.xmins[i], self._grid.ymins[i]], axis=1)
+        self._grid.reset(i)
 
-            # manually set height of drone to whatever current height is of spawnpoint.
-            x, y = self.wrapper.xyz[k, :2].tolist()
-            self.wrapper.xyz[k, 2] = -(self._grids[k].height(x, y, self._grids[k].cell_size) + 0.3)
+        # manually set height of drone to whatever current height is of spawnpoint.
+        x, y = self.wrapper.xyz[i, 0].numpy(), self.wrapper.xyz[i, 1].numpy()
+        floor = self._grid.height(x, y, self._grid.cell_size, i)
+        #r_x, r_y =
+        #self.wrapper.xyz[i, 0:2] = self._grid.xmins[i], self._grid_ymins[i] 
+        self.wrapper.xyz[i, 2] = -torch.as_tensor(floor + 0.3, dtype=torch.float32)
         
         self._k_obstacles[i] = 0
         self._k_confidence_cells[i] = 0
@@ -183,7 +181,7 @@ class DroneEnv(VecEnv):
             self._done_reason[k] = "lost"
             
         # if all grid cells have a confidence level over 95%
-        complete = np.array([(g.confidence[g.inside_cells] > 0.95).all() for g in self._grids])
+        complete = ((self._grid.confidence > 0.95) | ~self._grid.inside_cells).all(axis=(1, 2))
         self._done[complete] = True
         for k in np.where(complete)[0]:
             self._done_reason[k] = "complete"
@@ -222,47 +220,48 @@ class DroneEnv(VecEnv):
         self._obs[i, PREV_A] = action[i]
                 
         ### update all grid-based observations
-        for j in i:
-            g = self._grids[j]
-            xyz, R = self._drone_pos[j], self._obs[j, ROT].reshape(3,3)
+        n_i = len(i)
+        ks = np.arange(n_i)[:, None]
+        xyz = self._drone_pos[i]
+        R = self._obs[i, ROT].reshape(n_i, 3, 3)
+        conf = self._grid.confidence[i]
 
-            # get maximum ground point in lidar range
-            radius = (-xyz[2]) * np.tan(np.radians(self.lidar_fov / 2))
-            self._d_floor[j] = g.height(*xyz[:2], radius)
-            agl = max(0, (-xyz[2]) - self._d_floor[j])
-            self._obs[j, ELEV] = (agl, 80.0 - agl)  # TODO: fix minimum canopy for heightmap as well 
-            
-            # get top 8 obstacles based on distance
-            seen = g.obj_xy[self._visible_objs[j]]
-            order = np.argsort(np.linalg.norm(seen - xyz[:2], axis=1))[:5]
-            rel = np.column_stack([seen[order] - xyz[:2], np.zeros(len(order))]) @ R
-            n = len(order)
-            self._k_obstacles[j, :n] = np.column_stack([rel[:, :2], np.full(n, 0.5)])
-            self._k_obstacles[j, n:] = 0
-            
-            # get top 5 lowest confidence cells, tiebreaker is dist
-            conf_in = self._confs[j][g.cell_rows, g.cell_cols]
-            dist = np.hypot(g.cell_centers[:, 0] - xyz[0], g.cell_centers[:, 1] - xyz[1])
-            order = np.lexsort((dist, conf_in))[:8]
-            rows, cols = g.cell_rows[order], g.cell_cols[order]
-            cx, cy = g.cell_centers[order].T
+        # max ground point in lidar range
+        radius = np.maximum(0, -xyz[:, 2]) * np.tan(np.radians(self.lidar_fov / 2))
+        self._d_floor[i] = self._grid.height(xyz[:, 0], xyz[:, 1], radius, i)
+        agl = np.maximum(0, -xyz[:, 2] - self._d_floor[i])
+        self._obs[i, ELEV] = np.stack([agl, 80.0 - agl], axis=1)
 
-            # stack sorted cell rows/cols and put them into drone-relative frames (forward, right)
-            rel = np.column_stack([cx - xyz[0], cy - xyz[1], np.zeros(8)])
-            rel = rel @ R
-            self._k_confidence_cells[j] = np.column_stack([rel[:, :2], self._confs[j][rows, cols]])
+        # get top 5 visible obstacles based on distance
+        obj = self._grid.obj_xy[i]
+        d = np.where(self._visible_objs[i], np.linalg.norm(obj - xyz[:, None, :2], axis=2), np.inf)
+        order = np.argsort(d, axis=1)[:, :5]
+        ok = np.isfinite(np.take_along_axis(d, order, 1))[..., None]  # where not masked out obstacles
+        rel = np.concatenate([obj[ks, order] - xyz[:, None, :2], np.zeros((n_i, 5, 1))], axis=2) @ R
+        self._k_obstacles[i] = np.where(ok, np.concatenate([rel[..., :2], np.full((n_i, 5, 1), 0.5)], axis=2), 0)
 
-            ### get current cell, switch if high-confidence or already at the node to nearest low-conf one ###
-            cur_r, cur_c, _ = g.get_cur_cell(*self._cur_cell[j])
-            done_with_it = self._confs[j][cur_r, cur_c] > 0.95
-            arrived = np.linalg.norm(self._cur_cell[j] - xyz[:2]) < g.cell_size
-            if done_with_it or arrived:
-                self._cur_cell[j] = np.array([cx[0], cy[0]], dtype=np.float32)
-                self._obs[j, XY] = self._cur_cell[j] - self._drone_pos[j][:2]
-                self._prev_dist[j] = np.linalg.norm(self._obs[j, XY])
-        
+        # get top 8 lowest confidence cells, tiebreaker = dist
+        dist = np.hypot(self._grid.cell_cx[i] - xyz[:, 0, None, None], self._grid.cell_cy[i] - xyz[:, 1, None, None])
+        conf_m = np.where(self._grid.inside_cells[i], conf, np.inf)
+        order = np.lexsort((dist.reshape(n_i, -1), conf_m.reshape(n_i, -1)), axis=-1)[:, :8]
+        rows, cols = np.unravel_index(order, (self._grid.n_rows, self._grid.n_cols))
+        cx, cy = self._grid.cell_cx[i][ks, rows, cols], self._grid.cell_cy[i][ks, rows, cols]
+
+        rel = np.stack([cx - xyz[:, 0, None], cy - xyz[:, 1, None], np.zeros((n_i, 8))], axis=2) @ R
+        self._k_confidence_cells[i] = np.concatenate([rel[..., :2], conf[ks, rows, cols][..., None]], axis=2)
+
+        ### switch targets if high-confidence or arrived ###
+        cur_r, cur_c, _ = self._grid.get_cur_cell(self._cur_cell[i, 0], self._cur_cell[i, 1], i)
+        done_with_it = conf[ks[:, 0], cur_r, cur_c] > 0.95
+        arrived = np.linalg.norm(self._cur_cell[i] - xyz[:, :2], axis=1) < self._grid.cell_size
+        sw = done_with_it | arrived
+        self._cur_cell[i[sw]] = np.stack([cx[sw, 0], cy[sw, 0]], axis=1)
+        self._obs[i[sw], XY] = self._cur_cell[i[sw]] - xyz[sw, :2]
+        self._prev_dist[i[sw]] = np.linalg.norm(self._obs[i[sw], XY], axis=1)
+
         self._obs[i, OBSTACLES] = self._k_obstacles[i].reshape(len(i), -1)
         self._obs[i, CELLS] = self._k_confidence_cells[i].reshape(len(i), -1)
+
         
     def _update_detections_grid(self, drone_state, i: list[int] = None):
         """Update grid certainty levels with any detected objects in camera's frustum."""
@@ -271,33 +270,30 @@ class DroneEnv(VecEnv):
 
         ### step through each grid/camera, find visible objects and update certainties
         xyz_t, _, _, R_t = drone_state
+        xyz_all, R_all = xyz_t.numpy(), R_t.numpy()
+        seen = np.zeros((self.num_envs, self._grid.n_rows, self._grid.n_cols), dtype=bool)
+        det = np.zeros_like(seen)
+
         for j in i:
-            g = self._grids[j]
-            xyz, R = xyz_t[j].numpy(), R_t[j].numpy()
-            self._visible_objs[j] = self._camera.visible(xyz, R, g.obj_xy)
-            est, _ = self._camera.measure(xyz, R, g.obj_xy[self._visible_objs[j]])
-            # get all detected obstacle cells
-            rows, cols, valid = g.get_cur_cell(*est.T)
-            rr, cc = rows[valid], cols[valid]
+            xyz, R = xyz_all[j], R_all[j]
 
-            # get all non-detected obstacle cells
-            seen = self._camera.visible(xyz, R, g.cell_centers)
-            sr, sc = g.cell_rows[seen], g.cell_cols[seen]
-            
-            # set z = det or not, then get distance of obj from cam and update certainties
-            det = np.zeros((g.n_rows, g.n_cols), dtype=bool)
-            det[rr, cc] = True
-            z = det[sr, sc].astype(np.float32)
-            rng_cells = np.linalg.norm(
-                np.column_stack([g.cell_centers[seen], -g.cell_heights[sr, sc]]) - xyz, axis=1
-            )
-            R_meas = 1 + 3 * (rng_cells / 20.0) ** 2
-            
-            c_before = g.confidence[sr, sc].copy()
-            g.update_certainties(sr, sc, detected=z, noise=R_meas)
-            self._confs[j] = g.confidence
-            self._info_gain[j] = (self._confs[j][sr, sc] - c_before).sum()
+            self._visible_objs[j] = self._camera.visible(xyz, R, self._grid.obj_xy[j])
+            est, _ = self._camera.measure(xyz, R, self._grid.obj_xy[j][self._visible_objs[j]])
+            rows, cols, valid = self._grid.get_cur_cell(est[:, 0], est[:, 1], j)
+            det[j, rows[valid], cols[valid]] = True
+            seen[j] = self._camera.visible(xyz, R, self._grid._all_centers[j]).reshape(self._grid.n_rows, self._grid.n_cols) & self._grid.inside_cells[j]
 
+        rng = np.linalg.norm(np.stack([
+            self._grid.cell_cx - xyz_all[:, 0, None, None],
+            self._grid.cell_cy - xyz_all[:, 1, None, None],
+            -self._grid.cell_heights - xyz_all[:, 2, None, None],
+        ], axis=-1), axis=-1)
+        R_meas = 1 + 3 * (rng / 20.0) ** 2
+
+        before = self._grid.confidence
+        self._grid.update_certainties(np.nonzero(seen), det[seen].astype(np.float32), noise=R_meas[seen])
+        self._info_gain[i] = (self._grid.confidence - before)[i].sum(axis=(1, 2))
+            
     def step_async(self, actions):
         self._async_actions = actions
 
@@ -332,6 +328,6 @@ class DroneEnv(VecEnv):
     
 if __name__ == "__main__":
     env = DroneEnv(
-        init_polygon=np.array([[0,0],[30,5],[25,20],[5,15]], dtype=np.float32),
+        init_polygon=np.array([[[0,0],[30,5],[25,20],[5,15]]], dtype=np.float32),
         num_envs=1
     )
