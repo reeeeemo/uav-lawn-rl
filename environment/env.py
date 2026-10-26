@@ -65,6 +65,7 @@ class DroneEnv(VecEnv):
         self._prev_dist = np.zeros((self.num_envs,), dtype=np.float32)
         self._cur_episodes = np.zeros((self.num_envs,), dtype=np.int16)
         self._info_gain = np.zeros(self.num_envs, dtype=np.float32)
+        self._cells_done = np.zeros(self.num_envs, dtype=int)
         self._visible_objs = np.zeros((self.num_envs, self.max_objs), dtype=bool)
 
         # setup grid environment
@@ -186,18 +187,21 @@ class DroneEnv(VecEnv):
         self._done[complete] = True
         for k in np.where(complete)[0]:
             self._done_reason[k] = "complete"
+            
         
-        # temp reward for done and not terminated at episode length, since for hover its gonna time out.
         self._reward[self._done & (crashed | lost)] = -50.0
         self._reward[self._done & timeout & ~complete] = 0.0
-        self._reward[self._done & complete] = 100.0
+        self._reward[self._done & complete] = 50.0
+
 
         # per-timestep reward, distance uses potential-based reward shaping
         # distance towards closest cell is merely a guideline for navigating cells
         # note that the main reward stems from maximizing certainty in a cell.
+        # also give rew if any grid cell has just crossed the confidence threshold of 95% #
         # https://arxiv.org/pdf/2402.07411
         dist = np.linalg.norm(self._obs[:, XY], axis=1)
         self._reward[~self._done] = (
+            (100.0 / self._grid.inside_cells.sum(axis=(1,2)))[~self._done] * self._cells_done[~self._done] +
             self._info_gain[~self._done] +
             0.1 * (self._prev_dist[~self._done] - self.gamma * dist[~self._done]) +
             -0.001 * np.linalg.norm(self._obs[~self._done, LIN_VEL], axis=1) +
@@ -242,8 +246,12 @@ class DroneEnv(VecEnv):
         self._k_obstacles[i] = np.where(ok, np.concatenate([rel[..., :2], np.full((n_i, 5, 1), 0.5)], axis=2), 0)
 
         # get top 8 lowest confidence cells, tiebreaker = dist
+        # get distance and make a mask so any cell picked is not overtop of the camera
         dist = np.hypot(self._grid.cell_cx[i] - xyz[:, 0, None, None], self._grid.cell_cy[i] - xyz[:, 1, None, None])
-        conf_m = np.where(self._grid.inside_cells[i], conf, np.inf)
+        near_edge = np.maximum(self._grid.cell_size, -xyz[:, 2] / np.tan(np.radians(45 + 29)))
+        viewable = dist > near_edge[:, None, None]
+        
+        conf_m = np.where(self._grid.inside_cells[i] & viewable, conf, np.inf)
         order = np.lexsort((dist.reshape(n_i, -1), conf_m.reshape(n_i, -1)), axis=-1)[:, :8]
         rows, cols = np.unravel_index(order, (self._grid.n_rows, self._grid.n_cols))
         cx, cy = self._grid.cell_cx[i][ks, rows, cols], self._grid.cell_cy[i][ks, rows, cols]
@@ -293,11 +301,13 @@ class DroneEnv(VecEnv):
             self._grid.cell_cy - xyz_all[:, 1, None, None],
             -self._grid.cell_heights - xyz_all[:, 2, None, None],
         ], axis=-1), axis=-1)
-        R_meas = 1 + 3 * (rng / 20.0) ** 2
+        R_meas = 1 + 3 * (rng / 28.0) ** 2
 
         before = self._grid.confidence
         self._grid.update_certainties(np.nonzero(seen), det[seen].astype(np.float32), noise=R_meas[seen])
         self._info_gain[i] = (self._grid.confidence - before)[i].sum(axis=(1, 2))
+        crossed = (before <= 0.95) & (self._grid.confidence > 0.95) & self._grid.inside_cells
+        self._cells_done[i] = crossed[i].sum(axis=(1, 2))
             
     def step_async(self, actions):
         self._async_actions = actions
