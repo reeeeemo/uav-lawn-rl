@@ -130,7 +130,9 @@ class DroneEnv(VecEnv):
             return
 
         ### RESET DRONE AND STATE ###
-        drone_state = self.wrapper.reset(i, randomize=True)
+        spawn = torch.zeros((len(i), 3), dtype=torch.float32)
+        spawn[:, :2] = torch.as_tensor(self._field_center[i])
+        drone_state = self.wrapper.reset(i, randomize=True, spawnpoint=spawn)
 
         self._prev_action[i] = 0
         self._done[i] = np.zeros_like(self._done[i])

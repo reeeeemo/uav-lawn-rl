@@ -114,7 +114,7 @@ class Drone():
 
         return self.xyz, self.lin_vel, self.ang_vel, self.R
 
-    def reset(self, i: list[int] = None, randomize: bool = False):
+    def reset(self, i: list[int] = None, randomize: bool = False, spawnpoint: torch.tensor = None):
         """Reset drone current state, set motors to hover.
         
         Args:
@@ -124,8 +124,13 @@ class Drone():
         """
         if i is None:
             i = torch.arange(0, self.num_envs)
+        if spawnpoint is None:
+            spawnpoint = torch.zeros_like(self.xyz[i])
+        elif spawnpoint.shape[0] != len(i):
+            raise ValueError(f"Inputted spawnpoint value's batch size MUST match index size {i}")
+
         self.R[i] = torch.eye(3, dtype=torch.float32).repeat(len(i), 1, 1)
-        self.xyz[i] = torch.zeros_like(self.xyz[i])
+        self.xyz[i] = spawnpoint.clone()
         self.lin_vel[i] = torch.zeros_like(self.lin_vel[i])
         self.ang_vel[i] = torch.zeros_like(self.ang_vel[i])
         self.thrusts[i] = torch.full((len(i), 4), self.mass * self.gravity[2].item() / 4)
@@ -141,8 +146,7 @@ class Drone():
         if i is None:
             i = torch.arange(0, self.num_envs)
         n = len(i)
-        self.xyz[i, :2] = torch.empty(n, 2).uniform_(-5.0, 5.0)
-        self.xyz[i, 2] = 0.0
+        self.xyz[i, :2] = self.xyz[i, :2] + torch.empty(n, 2).uniform_(-5.0, 5.0)
         
         psi = torch.empty(n).uniform_(0.0, 2 * torch.pi)
         c, s = torch.cos(psi), torch.sin(psi)
