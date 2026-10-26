@@ -134,7 +134,8 @@ class DroneEnv(VecEnv):
 
         ### RESET DRONE AND STATE ###
         spawn = torch.zeros((len(i), 3), dtype=torch.float32)
-        spawn[:, :2] = torch.as_tensor(self._cur_cell[i])
+        spawn[:, 0] = torch.as_tensor(self._grid.xmins[i])
+        spawn[:, 1] = torch.as_tensor(self._grid.ymins[i])
         drone_state = self.wrapper.reset(i, randomize=True, spawnpoint=spawn)
         self._cur_cell[i] = self.wrapper.xyz[i, :2].numpy()
 
