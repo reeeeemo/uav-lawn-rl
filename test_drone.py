@@ -56,7 +56,7 @@ def run_rollouts(model, env, save_path: Path, n_rollouts: int = 10):
             traj = traj[:ep_len], 
             conf = conf[:ep_len], 
             xe=xe, ye=ye,
-            obstacles = g.obj_xy[0]
+            obstacles = g.obj_xyz[0]
         )
         print(f"Episode ended: step={ep_len}. rew={total_rew.item()}\n\n")
         print(f"Reason for termination: {infos[0]['termination_reason']}")

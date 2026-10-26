@@ -31,6 +31,7 @@ class Camera:
             [0, (rows_px/2)/self.ty, rows_px/2],
             [0, 0, 1]
         ])
+        self.K_inv = np.linalg.inv(self.K)
         
         # convert cam mat to [right, down, forward]
         t = np.radians(tilt_deg)
@@ -41,7 +42,7 @@ class Camera:
     def visible(self, pos, R, pts):
         """Point to camera projection via pinhole model, then return if in FOV range."""
         p_cam = pos + R @ self.offset
-        d = np.column_stack([pts, np.zeros(len(pts))]) - p_cam
+        d = pts - p_cam
         v = (self.M @ R.T @ d.T).T
         in_frustum = (
             (v[:, 2] > 0)
@@ -55,15 +56,23 @@ class Camera:
     
     def measure(self, pos, R, pts):
         """Ground truth -> observed position. Range-dependent PnP error."""
-        # assuming model plane z=0, in world frame (ground)
-        # https://opi-lab.github.io/topics-computer-vision/pdfs/PAMI_2000_Zhang.pdf
         p_cam = pos + R @ self.offset
-        R_cw = self.M @ R.T
-        H = self.K @ np.column_stack([R_cw[:, 0], R_cw[:, 1], -R_cw @ p_cam])
-        uv = (H @ np.column_stack([pts, np.ones(len(pts))]).T)
+        R_cw = self.M @ R.T  # world -> cam
+        uv = self.K @ (R_cw @ (pts - p_cam).T)
         uv = (uv[:2] / uv[2]).T + np.random.normal(0, self.px_sigma, (len(pts), 2))
-        w = np.linalg.inv(H) @ np.column_stack([uv, np.ones(len(pts))]).T
-        
-        est = (w[:2] / w[2]).T
+
+        # raycast to projection, pad if no obstacles
+        rays = R_cw.T @ self.K_inv @ np.column_stack([uv, np.ones(len(pts))]).T
+        t = (pts[:, 2] - p_cam[2]) / rays[2]  # visible guarantees each pt is in front of/below cam
+        est = p_cam[:2] + (t * rays[:2]).T
         rng_m = np.linalg.norm(est - p_cam[:2], axis=1)
         return est, rng_m
+        
+        #H = self.K @ np.column_stack([R_cw[:, 0], R_cw[:, 1], -R_cw @ p_cam])
+        #uv = (H @ np.column_stack([pts, np.ones(len(pts))]).T)
+        #uv = (uv[:2] / uv[2]).T + np.random.normal(0, self.px_sigma, (len(pts), 2))
+        #w = np.linalg.inv(H) @ np.column_stack([uv, np.ones(len(pts))]).T
+        
+        #est = (w[:2] / w[2]).T
+        #rng_m = np.linalg.norm(est - p_cam[:2], axis=1)
+        #return est, rng_m

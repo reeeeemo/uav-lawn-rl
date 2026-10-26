@@ -19,7 +19,7 @@ class Grid:
         self.max_objs = max_n_objs
         self.n_envs = polygon.shape[0]
         self.num_objs = np.full((self.n_envs,), self.max_objs)
-        self._obj_xy = np.zeros((self.n_envs, self.max_objs, 2), dtype=np.float32)
+        self._obj_xyz = np.zeros((self.n_envs, self.max_objs, 3), dtype=np.float32)
         self.cell_size = 3
 
         ### create fishnet grid of polygon ###
@@ -67,7 +67,6 @@ class Grid:
         self.filter.reset(i)
 
         self.num_objs[i] = np.random.randint(15, self.max_objs+1, (len(i),), dtype=int)
-        self.generate_objects(i)
 
         for k in i:
             self.noiser.reset(seed=np.random.randint(0, 100_000))
@@ -80,6 +79,9 @@ class Grid:
                 frequency=self.terrain_freq[k],
             ).reshape(self.n_rows, self.n_cols)
 
+        self.generate_objects(i)
+        
+
     def generate_objects(self, i: list[int] = None):
         """Generates objects within the polygon boundaries."""
         if i is None:
@@ -88,12 +90,15 @@ class Grid:
         score = np.where(self.inside_cells[i], np.random.rand(n_i, self.n_rows, self.n_cols), np.inf)
         flat = np.argsort(score.reshape(n_i, -1), axis=1)[:, :self.max_objs]
         cx, cy = self.cell_cx[i].reshape(n_i, -1), self.cell_cy[i].reshape(n_i, -1)
+        h = self.cell_heights[i].reshape(n_i, -1)
         xy = (
             np.stack([np.take_along_axis(cx, flat, 1), np.take_along_axis(cy, flat, 1)], -1) + 
             np.random.uniform(-self.cell_size / 2, self.cell_size / 2, (n_i, self.max_objs, 2))
         )
-        xy[np.arange(self.max_objs) >= self.num_objs[i, None]] = np.nan
-        self._obj_xy[i] = xy
+        z = -np.take_along_axis(h, flat, 1)[..., None]
+        xyz = np.concatenate([xy, z], axis=-1)
+        xyz[np.arange(self.max_objs) >= self.num_objs[i, None]] = np.nan
+        self._obj_xyz[i] = xyz
             
     def update_certainties(self, idx, detected: int, noise=None):
         return self.filter.step(z=detected, i=idx, R=noise)
@@ -122,7 +127,7 @@ class Grid:
         ax.fill(*self.polygon[idx].T, alpha=0.3)
 
         ### scatter objects ###
-        obj = self._obj_xy[idx]
+        obj = self._obj_xyz[idx]
         ax.plot(obj[:, 0], obj[:, 1], marker='o', color='g', linestyle='none')
         return fig
 
@@ -135,8 +140,8 @@ class Grid:
         return 1 - self.filter.P  # 0: no evidence, 1 otherwise
     
     @property
-    def obj_xy(self):
-        return self._obj_xy
+    def obj_xyz(self):
+        return self._obj_xyz
 
     def height(self, x, y, radius, i: list[int] = None):
         """Get maximum height of ground in a radius."""

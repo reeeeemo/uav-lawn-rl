@@ -4,7 +4,7 @@ from drone.drone import Drone
 import numpy as np
 import torch
 from environment.grid import Grid
-from drone.camera import Camera
+from utils.camera import Camera
 
 XY = slice(0, 2)
 ELEV = slice(2, 4)
@@ -129,25 +129,23 @@ class DroneEnv(VecEnv):
         elif len(i) == 0:
             return
 
+        ### RESET GRID, WORLD VARS ###
+        self._grid.reset(i)
+
         ### RESET DRONE AND STATE ###
         spawn = torch.zeros((len(i), 3), dtype=torch.float32)
-        spawn[:, :2] = torch.as_tensor(self._field_center[i])
+        spawn[:, :2] = torch.as_tensor(self._cur_cell[i])
         drone_state = self.wrapper.reset(i, randomize=True, spawnpoint=spawn)
+        self._cur_cell[i] = self.wrapper.xyz[i, :2].numpy()
 
         self._prev_action[i] = 0
         self._done[i] = np.zeros_like(self._done[i])
-
-        ### RESET GRID, WORLD VARS ###
         for k in i:
             self._rewards[k] = []
-        self._cur_cell[i] = np.stack([self._grid.xmins[i], self._grid.ymins[i]], axis=1)
-        self._grid.reset(i)
 
         # manually set height of drone to whatever current height is of spawnpoint.
         x, y = self.wrapper.xyz[i, 0].numpy(), self.wrapper.xyz[i, 1].numpy()
         floor = self._grid.height(x, y, self._grid.cell_size, i)
-        #r_x, r_y =
-        #self.wrapper.xyz[i, 0:2] = self._grid.xmins[i], self._grid_ymins[i] 
         self.wrapper.xyz[i, 2] = -torch.as_tensor(floor + 0.3, dtype=torch.float32)
         
         self._k_obstacles[i] = 0
@@ -235,7 +233,7 @@ class DroneEnv(VecEnv):
         self._obs[i, ELEV] = np.stack([agl, 80.0 - agl], axis=1)
 
         # get top 5 visible obstacles based on distance
-        obj = self._grid.obj_xy[i]
+        obj = self._grid.obj_xyz[i][..., :2]
         d = np.where(self._visible_objs[i], np.linalg.norm(obj - xyz[:, None, :2], axis=2), np.inf)
         order = np.argsort(d, axis=1)[:, :5]
         ok = np.isfinite(np.take_along_axis(d, order, 1))[..., None]  # where not masked out obstacles
@@ -279,11 +277,15 @@ class DroneEnv(VecEnv):
         for j in i:
             xyz, R = xyz_all[j], R_all[j]
 
-            self._visible_objs[j] = self._camera.visible(xyz, R, self._grid.obj_xy[j])
-            est, _ = self._camera.measure(xyz, R, self._grid.obj_xy[j][self._visible_objs[j]])
+            self._visible_objs[j] = self._camera.visible(
+                xyz, R, self._grid.obj_xyz[j]
+            )
+            est, _ = self._camera.measure(xyz, R, self._grid.obj_xyz[j][self._visible_objs[j]])
             rows, cols, valid = self._grid.get_cur_cell(est[:, 0], est[:, 1], j)
             det[j, rows[valid], cols[valid]] = True
-            seen[j] = self._camera.visible(xyz, R, self._grid._all_centers[j]).reshape(self._grid.n_rows, self._grid.n_cols) & self._grid.inside_cells[j]
+            seen[j] = self._camera.visible(
+                xyz, R, np.column_stack([self._grid._all_centers[j], -self._grid.cell_heights[j].ravel()])
+            ).reshape(self._grid.n_rows, self._grid.n_cols) & self._grid.inside_cells[j]
 
         rng = np.linalg.norm(np.stack([
             self._grid.cell_cx - xyz_all[:, 0, None, None],
