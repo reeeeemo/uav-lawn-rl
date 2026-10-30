@@ -31,6 +31,7 @@ def run_rollouts(model, env, save_path: Path, n_rollouts: int = 10):
     for n_roll in range(n_rollouts):
         g = env.venv._grid
         traj = np.zeros((max_ep_len, 3), dtype=np.float32)
+        rpy = np.zeros((max_ep_len, 3), dtype=np.float32)
         conf = np.zeros((max_ep_len, g.n_rows, g.n_cols), dtype=np.float32)
         obs, done, ep_len = env.reset(), False, 0
         total_rew = 0.0
@@ -41,6 +42,7 @@ def run_rollouts(model, env, save_path: Path, n_rollouts: int = 10):
             obs, rew ,done, infos = env.step(act)
 
             traj[ep_len] = infos[0]["terminal_global_observation"] if done[0] else env.drone_pos[0]
+            rpy[ep_len] = infos[0]["terminal_global_rpy"] if done[0] else env.drone_rpy[0]
             conf[ep_len] = infos[0]["terminal_confidence"] if done[0] else g.confidence[0]
             ep_len += 1
             total_rew += rew
@@ -53,7 +55,8 @@ def run_rollouts(model, env, save_path: Path, n_rollouts: int = 10):
         n_save_path = str(save_path / f"rollout_{n_roll:03d}.npz")
         np.savez_compressed(
             n_save_path, 
-            traj = traj[:ep_len], 
+            traj = traj[:ep_len],
+            rpy=rpy[:ep_len],
             conf = conf[:ep_len], 
             xe=xe, ye=ye,
             obstacles = g.obj_xyz[0]
@@ -91,7 +94,7 @@ def main():
     run_rollouts(model, env, save_path, n_rollouts=args.rollouts)
 
     ### plot all logged data to save path ###
-    data_keys = ["traj", "conf", "xe", "ye", "obstacles"]
+    data_keys = ["traj", "rpy", "conf", "xe", "ye", "obstacles"]
     data = [fn for fn in glob(f"{str(save_path)}/rollout_*")]
     logger = DroneLogger(sim_dt=env.sim_dt, save_path=save_path)
     logger.load_data(data, data_keys)

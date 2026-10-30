@@ -109,6 +109,7 @@ class DroneEnv(VecEnv):
             # terminal observations -- first 2 are for PPO algo to use.
             info[k]["terminal_observation"] = self._obs[k].copy()
             info[k]["terminal_global_observation"] = self._drone_pos[k].copy()
+            info[k]["terminal_global_rpy"] = self.wrapper.rpy_euler[k].numpy().copy()
             info[k]["TimeLimit.truncated"] = self._done_reason[k] == "TimeLimit.truncated"
             info[k]["termination_reason"] = self._done_reason[k]
             info[k]["episode"] = {
@@ -340,6 +341,10 @@ class DroneEnv(VecEnv):
     @property
     def drone_pos(self):
         return self._drone_pos.copy()
+
+    @property
+    def drone_rpy(self):
+        return self.wrapper.rpy_euler.numpy().copy()
     
 if __name__ == "__main__":
     env = DroneEnv(

@@ -186,7 +186,7 @@ class Drone():
         r = torch.atan2(self.R[:, 2, 1], self.R[:, 2, 2])
         p = torch.atan2(-self.R[:, 2, 0], torch.sqrt(self.R[:,2,1]**2 + self.R[:,2,2]**2))
         y = torch.atan2(self.R[:,1,0], self.R[:,0,0])
-        return r, p, y
+        return torch.stack([r, p, y], dim=-1)
 
 if __name__ == "__main__":
     drone = Drone(num_envs=2)

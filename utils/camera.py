@@ -67,12 +67,3 @@ class Camera:
         est = p_cam[:2] + (t * rays[:2]).T
         rng_m = np.linalg.norm(est - p_cam[:2], axis=1)
         return est, rng_m
-        
-        #H = self.K @ np.column_stack([R_cw[:, 0], R_cw[:, 1], -R_cw @ p_cam])
-        #uv = (H @ np.column_stack([pts, np.ones(len(pts))]).T)
-        #uv = (uv[:2] / uv[2]).T + np.random.normal(0, self.px_sigma, (len(pts), 2))
-        #w = np.linalg.inv(H) @ np.column_stack([uv, np.ones(len(pts))]).T
-        
-        #est = (w[:2] / w[2]).T
-        #rng_m = np.linalg.norm(est - p_cam[:2], axis=1)
-        #return est, rng_m

@@ -110,10 +110,11 @@ class DroneLogger:
         traj, conf = self.data.get("traj", None), self.data.get("conf", None)
         xe, ye = self.data.get("xe", None), self.data.get("ye", None)
         obstacles = self.data.get("obstacles", None)
+        headings = self.data.get("rpy", None)
 
-        if any([i is None for i in [traj, conf, xe, ye, obstacles]]):
+        if any([i is None for i in [traj, conf, xe, ye, obstacles, headings]]):
             return
-        traj, conf = traj[0], conf[0]
+        traj, conf, headings = traj[0], conf[0], headings[0]
         xe, ye = xe[0], ye[0]
         obstacles = obstacles[0]
 
@@ -132,7 +133,8 @@ class DroneLogger:
             mesh.set_array(conf[k])
             dot.set_data([traj[k, 0]], [traj[k, 1]])
             trail.set_data(traj[:k, 0], traj[:k, 1])
-            ax.set_title(f"step {k}     alt {-traj[k, 2]:.1f} m")
+            r, p, y = np.degrees(headings[k])
+            ax.set_title(f"step {k}  |  alt {-traj[k, 2]:.1f}m  |  rpy {r:.0f}° {p:.0f}° {y:.0f}°")
             return mesh, dot, trail
         
         anim = FuncAnimation(fig, frame, frames=idx, blit=False)
