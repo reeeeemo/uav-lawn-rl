@@ -5,6 +5,7 @@ import numpy as np
 import torch
 from environment.grid import Grid
 from utils.camera import Camera
+from utils.lidar import RPlidar
 
 XY = slice(0, 2)
 ELEV = slice(2, 4)
@@ -12,8 +13,8 @@ ROT = slice(4, 13)
 LIN_VEL = slice(13, 16)
 ANG_VEL = slice(16, 19)
 PREV_A = slice(19, 23)
-OBSTACLES = slice(23, 38)
-CELLS = slice(38, 62)
+OBSTACLES = slice(23, 47)  # 24 lidar sectors
+CELLS = slice(47, 71)
 
 
 class DroneEnv(VecEnv):
@@ -25,24 +26,29 @@ class DroneEnv(VecEnv):
         self.wrapper = Drone(num_envs)
 
         ### PPO OBS / ACTION VARS ###
-        self.obs_size = 23 + 5*3 + 8*3  # 62
+        self.obs_size = 23 + 24 + 8*3  # 71
         self.acts_size = 4
         self.num_envs = num_envs
         self.ep_limit = 1500
         self.max_objs = max_objs
+        self._drone_radius = 0.3  # safety room
 
         self._obs = np.zeros((self.num_envs, self.obs_size), dtype=np.float32)
         self._drone_pos = np.zeros((self.num_envs, 3), dtype=np.float32)
         
-        # k=8: (dx, dy, 1-P (confidence)). k=5: (dx, dy, radius)
-        self._k_obstacles = np.zeros((self.num_envs, 5, 3), dtype=np.float32)
+        # 24 lidar sectors: normalized range, -1 touching, +1 clear
+        self._k_obstacles = np.zeros((self.num_envs, 24), dtype=np.float32)
         self._k_confidence_cells = np.zeros((self.num_envs, 8, 3), dtype=np.float32)
+        self._lidar_ranges = np.zeros((self.num_envs, 24), dtype=np.float32)  # unnormalized
 
-        # [x_near_cell, y_near_cell, z_near_cell]
+        # [dx, dy] drone relative to target cell
+        # [agl, 80 - agl] rangefinder elevation / ceiling
         # 9d rot mat for [roll pitch yaw]
         # [x_vel, y_vel, z_vel]
         # [roll_vel, pitch_vel, yaw_vel]
         # [prev_thrust, prev_roll, prev_pitch, prev_yaw]
+        # 24 lidar sector ranges (body frame, normalized)
+        # 8 x [dx, dy, conf] lowest confidence cells in body-frame
         self.observation_space = spaces.Box(
             np.ones(self.obs_size) * -np.inf,
             np.ones(self.obs_size) * np.inf, dtype=np.float32
@@ -77,7 +83,8 @@ class DroneEnv(VecEnv):
         self._d_floor = np.zeros((self.num_envs,), dtype=np.float32)
 
         self._camera = Camera()
-        self.lidar_fov = 59
+        self._lidar = RPlidar()
+        self.rangefinder_fov = 59
         self.sim_dt = self.wrapper.dt
         self.gamma = 0.999
 
@@ -151,7 +158,7 @@ class DroneEnv(VecEnv):
         floor = self._grid.height(x, y, self._grid.cell_size, i)
         self.wrapper.xyz[i, 2] = -torch.as_tensor(floor + 0.3, dtype=torch.float32)
         
-        self._k_obstacles[i] = 0
+        self._k_obstacles[i] = 1.0  # clear
         self._k_confidence_cells[i] = 0
 
         self._update_detections_grid(drone_state, i)
@@ -168,9 +175,10 @@ class DroneEnv(VecEnv):
         for k in np.where(timeout)[0]:
             self._done_reason[k] = "TimeLimit.truncated"
 
-        # if drone hits ground (z > 0 since ned)
+        # crashed: AGL < 0.1m or above 80m AGL ceiling or obstacle within drone radius
         crashed = np.zeros((self.num_envs,), dtype=bool)
         crashed = (self._obs[:, ELEV.start] < 0.1) | (self._obs[:, ELEV.start+1] < 0.0)
+        crashed |= (self._lidar_ranges[:].min(axis=1) <= self._drone_radius)
         self._done[crashed] = True
         for k in np.where(crashed)[0]:
             self._done_reason[k] = "terminated"
@@ -232,40 +240,54 @@ class DroneEnv(VecEnv):
         R = self._obs[i, ROT].reshape(n_i, 3, 3)
         conf = self._grid.confidence[i]
 
-        # max ground point in lidar range
-        radius = np.maximum(0, -xyz[:, 2]) * np.tan(np.radians(self.lidar_fov / 2))
-        self._d_floor[i] = self._grid.height(xyz[:, 0], xyz[:, 1], radius, i)
-        agl = np.maximum(0, -xyz[:, 2] - self._d_floor[i])
-        self._obs[i, ELEV] = np.stack([agl, 80.0 - agl], axis=1)
+        ### mimic ground rangefinder LIDAR ###
+        def get_cur_elevation():
+            radius = np.maximum(0, -xyz[:, 2]) * np.tan(np.radians(self.rangefinder_fov / 2))
+            self._d_floor[i] = self._grid.height(xyz[:, 0], xyz[:, 1], radius, i)
+            agl = np.maximum(0, -xyz[:, 2] - self._d_floor[i])
+            return np.stack([agl, 80.0 - agl], axis=1)
 
-        # get top 5 visible obstacles based on distance
-        obj = self._grid.obj_xyz[i][..., :2]
-        d = np.where(self._visible_objs[i], np.linalg.norm(obj - xyz[:, None, :2], axis=2), np.inf)
-        order = np.argsort(d, axis=1)[:, :5]
-        ok = np.isfinite(np.take_along_axis(d, order, 1))[..., None]  # where not masked out obstacles
-        rel = np.concatenate([obj[ks, order] - xyz[:, None, :2], np.zeros((n_i, 5, 1))], axis=2) @ R
-        self._k_obstacles[i] = np.where(ok, np.concatenate([rel[..., :2], np.full((n_i, 5, 1), 0.5)], axis=2), 0)
+        self._obs[i, ELEV] = get_cur_elevation()
 
-        # get top 8 lowest confidence cells, tiebreaker = dist
-        # get distance and make a mask so any cell picked is not overtop of the camera
-        dist = np.hypot(self._grid.cell_cx[i] - xyz[:, 0, None, None], self._grid.cell_cy[i] - xyz[:, 1, None, None])
-        near_edge = np.maximum(self._grid.cell_size, -xyz[:, 2] / np.tan(np.radians(45 + 29)))
-        viewable = dist > near_edge[:, None, None]
+        ### mimic rotating 2D lidar for obstacles using exact sectors ###
+        # follows https://arxiv.org/pdf/2307.14313 normalization schema in 3.2 for all ranges #
+        def get_lidar_scan():
+            yaw = np.arctan2(R[:, 1, 0], R[:, 0, 0])
+            ranges = self._lidar.measure(self._grid.obj_xyz[i], xyz, yaw)
+            self._lidar_ranges[i] = ranges
+
+            h = self._lidar.range_radius / 2
+            return (ranges - h) / h
+
+        self._k_obstacles[i] = get_lidar_scan()
+
+        def get_top_k_lowest_conf_cells(k: int = 8):
+            # get distance and make a mask so any cell picked is not overtop of the camera
+            # tiebreaker is distance
+            dist = np.hypot(self._grid.cell_cx[i] - xyz[:, 0, None, None], self._grid.cell_cy[i] - xyz[:, 1, None, None])
+            near_edge = np.maximum(self._grid.cell_size, -xyz[:, 2] / np.tan(np.radians(45 + 29)))
+            viewable = dist > near_edge[:, None, None]
         
-        conf_m = np.where(self._grid.inside_cells[i] & viewable, conf, np.inf)
-        order = np.lexsort((dist.reshape(n_i, -1), conf_m.reshape(n_i, -1)), axis=-1)[:, :8]
-        rows, cols = np.unravel_index(order, (self._grid.n_rows, self._grid.n_cols))
-        cx, cy = self._grid.cell_cx[i][ks, rows, cols], self._grid.cell_cy[i][ks, rows, cols]
+            conf_m = np.where(self._grid.inside_cells[i] & viewable, conf, np.inf)
+            order = np.lexsort((dist.reshape(n_i, -1), conf_m.reshape(n_i, -1)), axis=-1)[:, :k]
+            rows, cols = np.unravel_index(order, (self._grid.n_rows, self._grid.n_cols))
+            cx, cy = self._grid.cell_cx[i][ks, rows, cols], self._grid.cell_cy[i][ks, rows, cols]
 
-        rel = np.stack([cx - xyz[:, 0, None], cy - xyz[:, 1, None], np.zeros((n_i, 8))], axis=2) @ R
-        self._k_confidence_cells[i] = np.concatenate([rel[..., :2], conf[ks, rows, cols][..., None]], axis=2)
+            rel = np.stack([cx - xyz[:, 0, None], cy - xyz[:, 1, None], np.zeros((n_i, k))], axis=2) @ R
+            return (
+                np.concatenate([rel[..., :2], conf[ks, rows, cols][..., None]], axis=2),
+                cx, cy
+            )
+
+        k_ccs, cell_center_x, cell_center_y = get_top_k_lowest_conf_cells()
+        self._k_confidence_cells[i] = k_ccs
 
         ### switch targets if high-confidence or arrived ###
         cur_r, cur_c, _ = self._grid.get_cur_cell(self._cur_cell[i, 0], self._cur_cell[i, 1], i)
         done_with_it = conf[ks[:, 0], cur_r, cur_c] > 0.95
         arrived = np.linalg.norm(self._cur_cell[i] - xyz[:, :2], axis=1) < self._grid.cell_size
         sw = done_with_it | arrived
-        self._cur_cell[i[sw]] = np.stack([cx[sw, 0], cy[sw, 0]], axis=1)
+        self._cur_cell[i[sw]] = np.stack([cell_center_x[sw, 0], cell_center_y[sw, 0]], axis=1)
         self._obs[i[sw], XY] = self._cur_cell[i[sw]] - xyz[sw, :2]
         self._prev_dist[i[sw]] = np.linalg.norm(self._obs[i[sw], XY], axis=1)
 
@@ -341,6 +363,10 @@ class DroneEnv(VecEnv):
     @property
     def drone_pos(self):
         return self._drone_pos.copy()
+
+    @property
+    def lidar_ranges(self):
+        return self._lidar_ranges.copy()
 
     @property
     def drone_rpy(self):

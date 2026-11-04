@@ -87,15 +87,18 @@ class Grid:
         if i is None:
             i = np.arange(0, self.n_envs)
         n_i = len(i)
-        score = np.where(self.inside_cells[i], np.random.rand(n_i, self.n_rows, self.n_cols), np.inf)
-        flat = np.argsort(score.reshape(n_i, -1), axis=1)[:, :self.max_objs]
+
+        inside_scores = np.where(self.inside_cells[i], np.random.rand(n_i, self.n_rows, self.n_cols), np.inf)
+        random_inside_cells = np.argsort(inside_scores.reshape(n_i, -1), axis=1)[:, :self.max_objs]
         cx, cy = self.cell_cx[i].reshape(n_i, -1), self.cell_cy[i].reshape(n_i, -1)
         h = self.cell_heights[i].reshape(n_i, -1)
+
+        ### pick a random cell center and its height then perturb the xy by a slight noise amount ###
         xy = (
-            np.stack([np.take_along_axis(cx, flat, 1), np.take_along_axis(cy, flat, 1)], -1) + 
+            np.stack([np.take_along_axis(cx, random_inside_cells, 1), np.take_along_axis(cy, random_inside_cells, 1)], -1) + 
             np.random.uniform(-self.cell_size / 2, self.cell_size / 2, (n_i, self.max_objs, 2))
         )
-        z = -np.take_along_axis(h, flat, 1)[..., None]
+        z = -np.take_along_axis(h, random_inside_cells, 1)[..., None]
         xyz = np.concatenate([xy, z], axis=-1)
         xyz[np.arange(self.max_objs) >= self.num_objs[i, None]] = np.nan
         self._obj_xyz[i] = xyz
