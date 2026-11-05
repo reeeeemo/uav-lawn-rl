@@ -1,5 +1,6 @@
 from stable_baselines3.ppo import PPO
 from stable_baselines3.common.vec_env import VecNormalize
+from stable_baselines3.common.callbacks import BaseCallback
 import numpy as np
 import argparse
 from pathlib import Path
@@ -9,6 +10,22 @@ import uuid
 from environment.env import DroneEnv
 
 TOTAL_TIMESTEPS = int(3e7)
+
+class ConfLogger(BaseCallback):
+    def __init__(self):
+        super().__init__()
+        self.vals = []
+    
+    def _on_step(self):
+        for k, (info, done) in enumerate(zip(self.locals["infos"], self.locals["dones"])):
+            if done:
+                self.vals.append(info["terminal_conf_mean"])
+        return True
+    
+    def _on_rollout_end(self):
+        if self.vals:
+            self.logger.record("rollout/final_confidence", np.mean(self.vals))
+            self.vals.clear()
 
 def get_args():
     parser = argparse.ArgumentParser()
@@ -53,7 +70,7 @@ def main():
         device="cpu",
         seed=args.seed     
     )
-    model.learn(total_timesteps=TOTAL_TIMESTEPS, progress_bar=False)
+    model.learn(total_timesteps=TOTAL_TIMESTEPS, progress_bar=False, callback=ConfLogger())
     model.save(str(dir_path))
     env.save(str(dir_path / "vec_normalize.pkl"))
 

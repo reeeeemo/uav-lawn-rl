@@ -35,6 +35,8 @@ def run_rollouts(model, env, save_path: Path, n_rollouts: int = 10):
         conf = np.zeros((max_ep_len, g.n_rows, g.n_cols), dtype=np.float32)
         obs, done, ep_len = env.reset(), False, 0
         total_rew = 0.0
+        
+        obstacles = g.obj_xyz[0].copy()
 
         ### run a rollout unti termination ###
         while not (done or (ep_len >= max_ep_len)):
@@ -59,7 +61,7 @@ def run_rollouts(model, env, save_path: Path, n_rollouts: int = 10):
             rpy=rpy[:ep_len],
             conf = conf[:ep_len], 
             xe=xe, ye=ye,
-            obstacles = g.obj_xyz[0]
+            obstacles=obstacles
         )
         print(f"Episode ended: step={ep_len}. rew={total_rew.item()}\n\n")
         print(f"Reason for termination: {infos[0]['termination_reason']}")

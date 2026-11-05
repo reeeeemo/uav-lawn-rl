@@ -29,7 +29,7 @@ class DroneEnv(VecEnv):
         self.obs_size = 23 + 24 + 8*3  # 71
         self.acts_size = 4
         self.num_envs = num_envs
-        self.ep_limit = 1500
+        self.ep_limit = 3000
         self.max_objs = max_objs
         self._drone_radius = 0.3  # safety room
 
@@ -42,7 +42,7 @@ class DroneEnv(VecEnv):
         self._lidar_ranges = np.zeros((self.num_envs, 24), dtype=np.float32)  # unnormalized
 
         # [dx, dy] drone relative to target cell
-        # [agl, 80 - agl] rangefinder elevation / ceiling
+        # [agl, 30-agl] rangefinder elevation / ceiling
         # 9d rot mat for [roll pitch yaw]
         # [x_vel, y_vel, z_vel]
         # [roll_vel, pitch_vel, yaw_vel]
@@ -117,6 +117,7 @@ class DroneEnv(VecEnv):
             info[k]["terminal_observation"] = self._obs[k].copy()
             info[k]["terminal_global_observation"] = self._drone_pos[k].copy()
             info[k]["terminal_global_rpy"] = self.wrapper.rpy_euler[k].numpy().copy()
+            info[k]["terminal_conf_mean"] = self._grid.confidence[k][self._grid.inside_cells[k]].mean()
             info[k]["TimeLimit.truncated"] = self._done_reason[k] == "TimeLimit.truncated"
             info[k]["termination_reason"] = self._done_reason[k]
             info[k]["episode"] = {
@@ -175,7 +176,7 @@ class DroneEnv(VecEnv):
         for k in np.where(timeout)[0]:
             self._done_reason[k] = "TimeLimit.truncated"
 
-        # crashed: AGL < 0.1m or above 80m AGL ceiling or obstacle within drone radius
+        # crashed: AGL < 0.1m or above 30m AGL ceiling or obstacle within drone radius
         crashed = np.zeros((self.num_envs,), dtype=bool)
         crashed = (self._obs[:, ELEV.start] < 0.1) | (self._obs[:, ELEV.start+1] < 0.0)
         crashed |= (self._lidar_ranges[:].min(axis=1) <= self._drone_radius)
@@ -245,7 +246,7 @@ class DroneEnv(VecEnv):
             radius = np.maximum(0, -xyz[:, 2]) * np.tan(np.radians(self.rangefinder_fov / 2))
             self._d_floor[i] = self._grid.height(xyz[:, 0], xyz[:, 1], radius, i)
             agl = np.maximum(0, -xyz[:, 2] - self._d_floor[i])
-            return np.stack([agl, 80.0 - agl], axis=1)
+            return np.stack([agl, 30.0 - agl], axis=1)
 
         self._obs[i, ELEV] = get_cur_elevation()
 

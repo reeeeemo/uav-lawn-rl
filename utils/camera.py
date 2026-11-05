@@ -24,6 +24,7 @@ class Camera:
         self.tx, self.ty = np.tan(np.radians(fx/2)), np.tan(np.radians(fy/2))
         self.min_sin = np.sin(np.radians(min_grazing_deg))
         self.px_sigma = px_sigma
+        self.max_range = 15.0  # m
         
         # camera intrinsics mat
         self.K = np.array([
@@ -51,8 +52,9 @@ class Camera:
         )
         
         # angle between line of sight and ground, too close increases error dramatically.
-        grazing = d[:, 2] / np.linalg.norm(d, axis=1)
-        return in_frustum & (grazing >= self.min_sin)
+        dist = np.linalg.norm(d, axis=1)
+        grazing = d[:, 2] / dist
+        return in_frustum & (grazing >= self.min_sin) & (dist <= self.max_range)
     
     def measure(self, pos, R, pts):
         """Ground truth -> observed position. Range-dependent PnP error."""
