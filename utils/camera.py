@@ -25,6 +25,7 @@ class Camera:
         self.min_sin = np.sin(np.radians(min_grazing_deg))
         self.px_sigma = px_sigma
         self.max_range = 15.0  # m
+        self.tilt_degree = tilt_deg
         
         # camera intrinsics mat
         self.K = np.array([

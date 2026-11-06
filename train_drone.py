@@ -36,6 +36,10 @@ def get_args():
                         help="directory to save models to")
     parser.add_argument('--envs', type=int, default=100,
                         help="num of environments to run vectorized")
+    parser.add_argument('--w', type=str, required=False, default=None,
+                        help="PPO weights")
+    parser.add_argument('--wn', type=str, required=False, default=None,
+                        help="VecNormalize weights")
 
     return parser.parse_args()
 
@@ -48,29 +52,38 @@ def main():
     dir_path = Path(__file__).resolve().parent / args.save_dir / str(uuid.uuid4())
     dir_path.mkdir(parents=True, exist_ok=True)
 
-    env = VecNormalize(DroneEnv(np.array([[0,0],[58,8],[52,42],[6,34]], dtype=np.float32), args.envs))
-
-    model = PPO(
-        tensorboard_log=str(dir_path),
-        policy="MlpPolicy",
-        policy_kwargs=dict(activation_fn=torch.nn.ReLU,
-                           net_arch=dict(pi=[64,64], vf=[64,64])),
-        env=env,
-        gae_lambda=0.95,
-        gamma=0.999,
-        n_steps=2048,
-        ent_coef=0.003,
-        learning_rate=1e-4,
-        vf_coef=0.5,
-        max_grad_norm=0.5,
-        batch_size=512,
-        n_epochs=10,
-        clip_range=0.2,
-        verbose=1,
-        device="cpu",
-        seed=args.seed     
-    )
-    model.learn(total_timesteps=TOTAL_TIMESTEPS, progress_bar=False, callback=ConfLogger())
+    _env = DroneEnv(np.array([[0,0],[58,8],[52,42],[6,34]], dtype=np.float32), args.envs)
+    if args.wn:
+        env = VecNormalize.load(args.wn, _env)
+    else:
+        env = VecNormalize(_env)
+    
+    if args.w is not None:
+        model = PPO.load(args.w, env=env)
+        np.random.seed(args.seed)
+        torch.manual_seed(args.seed)
+    else:
+        model = PPO(
+            tensorboard_log=str(dir_path),
+            policy="MlpPolicy",
+            policy_kwargs=dict(activation_fn=torch.nn.ReLU,
+                            net_arch=dict(pi=[64,64], vf=[64,64])),
+            env=env,
+            gae_lambda=0.95,
+            gamma=0.999,
+            n_steps=2048,
+            ent_coef=0.003,
+            learning_rate=1e-4,
+            vf_coef=0.5,
+            max_grad_norm=0.5,
+            batch_size=512,
+            n_epochs=10,
+            clip_range=0.2,
+            verbose=1,
+            device="cpu",
+            seed=args.seed     
+        )
+    model.learn(total_timesteps=TOTAL_TIMESTEPS, progress_bar=False, callback=ConfLogger(), reset_num_timesteps=args.w is None)
     model.save(str(dir_path))
     env.save(str(dir_path / "vec_normalize.pkl"))
 

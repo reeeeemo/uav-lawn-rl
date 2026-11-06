@@ -87,20 +87,33 @@ class Grid:
         if i is None:
             i = np.arange(0, self.n_envs)
         n_i = len(i)
-
-        inside_scores = np.where(self.inside_cells[i], np.random.rand(n_i, self.n_rows, self.n_cols), np.inf)
-        random_inside_cells = np.argsort(inside_scores.reshape(n_i, -1), axis=1)[:, :self.max_objs]
+        xyz = np.full((n_i, self.max_objs, 3), np.nan, dtype=np.float32)
+        
+        scores = np.where(self.inside_cells[i], np.random.rand(n_i, self.n_rows, self.n_cols), np.inf)
+        cells = np.argsort(scores.reshape(n_i, -1), axis=1)
         cx, cy = self.cell_cx[i].reshape(n_i, -1), self.cell_cy[i].reshape(n_i, -1)
         h = self.cell_heights[i].reshape(n_i, -1)
-
-        ### pick a random cell center and its height then perturb the xy by a slight noise amount ###
-        xy = (
-            np.stack([np.take_along_axis(cx, random_inside_cells, 1), np.take_along_axis(cy, random_inside_cells, 1)], -1) + 
-            np.random.uniform(-self.cell_size / 2, self.cell_size / 2, (n_i, self.max_objs, 2))
-        )
-        z = -np.take_along_axis(h, random_inside_cells, 1)[..., None]
-        xyz = np.concatenate([xy, z], axis=-1)
-        xyz[np.arange(self.max_objs) >= self.num_objs[i, None]] = np.nan
+        
+        for n, k in enumerate(i):
+            ### inside: pick a random cell center and its height then perturb the xy ###
+            n_in = int(0.6 * self.num_objs[k])
+            c = cells[n, :n_in]
+            xyz[n, :n_in, 0] = cx[n, c] + np.random.uniform(-self.cell_size / 2, self.cell_size / 2, n_in)
+            xyz[n, :n_in, 1] = cy[n, c] + np.random.uniform(-self.cell_size / 2, self.cell_size / 2, n_in)
+            xyz[n, :n_in, 2] = -h[n, c]
+            
+            ### outside: uniform in a 10m band around polygons ###
+            n_out = self.num_objs[k] - n_in
+            low = (self.xmins[k] - 10.0, self.ymins[k] - 10.0)
+            high = (self.xmaxs[k] + 10.0, self.ymaxs[k] + 10.0)
+            pts = np.random.uniform(low, high, (n_out * 4, 2))
+            pts = pts[~self.polygon_path[k].contains_points(pts)][:n_out]
+            xyz[n, n_in:n_in + len(pts), :2] = pts
+            xyz[n, n_in:n_in + len(pts), 2] = 0.0
+            
+            ### keep clear of the spawn area (+-5m around polygon origin)
+            near = (np.abs(xyz[n, :, 0] - self.xmins[k]) < 6.0) & (np.abs(xyz[n, :, 1] - self.ymins[k]) < 6.0)
+            xyz[n, near] = np.nan
         self._obj_xyz[i] = xyz
             
     def update_certainties(self, idx, detected: int, noise=None):

@@ -13,8 +13,8 @@ ROT = slice(4, 13)
 LIN_VEL = slice(13, 16)
 ANG_VEL = slice(16, 19)
 PREV_A = slice(19, 23)
-OBSTACLES = slice(23, 47)  # 24 lidar sectors
-CELLS = slice(47, 71)
+OBSTACLES = slice(23, 71)  # 48 lidar sectors
+CELLS = slice(71, 95)
 
 
 class DroneEnv(VecEnv):
@@ -22,24 +22,27 @@ class DroneEnv(VecEnv):
 
     Allows for multiple environments.
     """
-    def __init__(self, init_polygon: np.ndarray, num_envs: int = 10, max_objs: int = 40):
+    def __init__(self, init_polygon: np.ndarray, num_envs: int = 10, max_objs: int = 66):
         self.wrapper = Drone(num_envs)
 
         ### PPO OBS / ACTION VARS ###
-        self.obs_size = 23 + 24 + 8*3  # 71
+        self.obs_size = 23 + 48 + 8*3  # 71
         self.acts_size = 4
         self.num_envs = num_envs
         self.ep_limit = 3000
         self.max_objs = max_objs
         self._drone_radius = 0.3  # safety room
+        
+        self._camera = Camera()
+        self._lidar = RPlidar()
 
         self._obs = np.zeros((self.num_envs, self.obs_size), dtype=np.float32)
         self._drone_pos = np.zeros((self.num_envs, 3), dtype=np.float32)
         
-        # 24 lidar sectors: normalized range, -1 touching, +1 clear
-        self._k_obstacles = np.zeros((self.num_envs, 24), dtype=np.float32)
+        # 48 lidar sectors: normalized range, -1 touching, +1 clear
+        self._k_obstacles = np.zeros((self.num_envs, self._lidar.n_sectors), dtype=np.float32)
         self._k_confidence_cells = np.zeros((self.num_envs, 8, 3), dtype=np.float32)
-        self._lidar_ranges = np.zeros((self.num_envs, 24), dtype=np.float32)  # unnormalized
+        self._lidar_ranges = np.zeros((self.num_envs, self._lidar.n_sectors), dtype=np.float32)  # unnormalized
 
         # [dx, dy] drone relative to target cell
         # [agl, 30-agl] rangefinder elevation / ceiling
@@ -82,8 +85,6 @@ class DroneEnv(VecEnv):
         self._field_center = init_polygon.mean(axis=1).astype(np.float32)
         self._d_floor = np.zeros((self.num_envs,), dtype=np.float32)
 
-        self._camera = Camera()
-        self._lidar = RPlidar()
         self.rangefinder_fov = 59
         self.sim_dt = self.wrapper.dt
         self.gamma = 0.999
@@ -199,7 +200,7 @@ class DroneEnv(VecEnv):
             self._done_reason[k] = "complete"
             
         
-        self._reward[self._done & (crashed | lost)] = -50.0
+        self._reward[self._done & (crashed | lost)] = -150.0
         self._reward[self._done & timeout & ~complete] = 0.0
         self._reward[self._done & complete] = 50.0
 
@@ -264,12 +265,12 @@ class DroneEnv(VecEnv):
 
         def get_top_k_lowest_conf_cells(k: int = 8):
             # get distance and make a mask so any cell picked is not overtop of the camera
-            # tiebreaker is distance
+            # tiebreaker is whether its under 95% confidence
             dist = np.hypot(self._grid.cell_cx[i] - xyz[:, 0, None, None], self._grid.cell_cy[i] - xyz[:, 1, None, None])
-            near_edge = np.maximum(self._grid.cell_size, -xyz[:, 2] / np.tan(np.radians(45 + 29)))
+            near_edge = np.maximum(self._grid.cell_size, -xyz[:, 2] / np.tan(np.radians(self._camera.tilt_degree + 29)))
             viewable = dist > near_edge[:, None, None]
         
-            conf_m = np.where(self._grid.inside_cells[i] & viewable, conf, np.inf)
+            conf_m = np.where(self._grid.inside_cells[i] & viewable, conf > 0.95, np.inf)
             order = np.lexsort((dist.reshape(n_i, -1), conf_m.reshape(n_i, -1)), axis=-1)[:, :k]
             rows, cols = np.unravel_index(order, (self._grid.n_rows, self._grid.n_cols))
             cx, cy = self._grid.cell_cx[i][ks, rows, cols], self._grid.cell_cy[i][ks, rows, cols]
