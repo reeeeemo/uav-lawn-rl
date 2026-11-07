@@ -203,6 +203,8 @@ class DroneEnv(VecEnv):
         self._reward[self._done & (crashed | lost)] = -150.0
         self._reward[self._done & timeout & ~complete] = 0.0
         self._reward[self._done & complete] = 50.0
+        
+        excess_change = np.maximum(0.0, np.abs(action[~self._done] - self._prev_action[~self._done]) - 0.5).sum(axis=1)
 
 
         # per-timestep reward, distance uses potential-based reward shaping
@@ -217,7 +219,7 @@ class DroneEnv(VecEnv):
             0.1 * (self._prev_dist[~self._done] - self.gamma * dist[~self._done]) +
             -0.001 * np.linalg.norm(self._obs[~self._done, LIN_VEL], axis=1) +
             -0.001 * np.linalg.norm(self._obs[~self._done, ANG_VEL], axis=1) +
-            -0.01 * np.linalg.norm(action[~self._done] - self._prev_action[~self._done], axis=1)
+            -0.01 * excess_change #np.linalg.norm(action[~self._done] - self._prev_action[~self._done], axis=1)
         )
 
     def _compute_observations(self, action: np.ndarray, drone_state: tuple, i: list[int] = None):

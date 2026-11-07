@@ -93,6 +93,8 @@ def main():
     env.training = False
     env.norm_reward = False
     model = PPO.load(w_path, env=env)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
     run_rollouts(model, env, save_path, n_rollouts=args.rollouts)
 
     ### plot all logged data to save path ###

@@ -4,7 +4,7 @@ class RPlidar:
     def __init__(self):
         self.frequency = 10  # hz
         self.range_radius = 12  # m
-        self.n_sectors = 24
+        self.n_sectors = 48
 
     def measure(self, obstacles: np.ndarray, drone_pos: np.ndarray, drone_yaws: np.ndarray, tree_radius: float = 0.5):
         """Exact nearest range per angular sector, body frame, clockwise from the nose."""
