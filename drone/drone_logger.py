@@ -155,3 +155,6 @@ class DroneLogger:
             ax.fill(*polygon.T, fill=False, edgecolor="k")
             plt.savefig(f"{self.save_path}/conf_map_{i}.jpg", dpi=150)
             plt.close(fig)
+
+    def log_lidar_map(self, polygon):
+        pass

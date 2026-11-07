@@ -230,10 +230,18 @@ class DroneEnv(VecEnv):
         ### update all drone state observations ###
         self._prev_dist[i] = np.linalg.norm(self._obs[i, XY], axis=1)
         xyz, lin_vel, ang_vel, R  = drone_state
+
+        # get rotation matrix in yaw only body
+        R_np = R.numpy()[i]
+        yaw = np.arctan2(R_np[:, 1, 0], R_np[:, 0, 0])
+        c, s = np.cos(yaw), np.sin(yaw)
+        Rz = np.stack([np.stack([c, -s], -1), np.stack([s, c], -1)], -2)  # yaw only body - world
         self._drone_pos[i] = xyz.numpy()[i]
-        self._obs[i, XY] = self._cur_cell[i] - self._drone_pos[i, :2]
+        d_xy = self._cur_cell[i] - self._drone_pos[i, :2]
+
+        self._obs[i, XY] = np.einsum('nji,nj->ni', Rz, d_xy)
         self._obs[i, ROT] = R.reshape(-1, 9).numpy()[i]
-        self._obs[i, LIN_VEL] = lin_vel.numpy()[i]
+        self._obs[i, LIN_VEL] = np.einsum('nji,nj->ni', R_np, lin_vel.numpy()[i])
         self._obs[i, ANG_VEL] = ang_vel.numpy()[i]
         self._obs[i, PREV_A] = action[i]
                 
@@ -241,7 +249,6 @@ class DroneEnv(VecEnv):
         n_i = len(i)
         ks = np.arange(n_i)[:, None]
         xyz = self._drone_pos[i]
-        R = self._obs[i, ROT].reshape(n_i, 3, 3)
         conf = self._grid.confidence[i]
 
         ### mimic ground rangefinder LIDAR ###
@@ -256,7 +263,6 @@ class DroneEnv(VecEnv):
         ### mimic rotating 2D lidar for obstacles using exact sectors ###
         # follows https://arxiv.org/pdf/2307.14313 normalization schema in 3.2 for all ranges #
         def get_lidar_scan():
-            yaw = np.arctan2(R[:, 1, 0], R[:, 0, 0])
             ranges = self._lidar.measure(self._grid.obj_xyz[i], xyz, yaw)
             self._lidar_ranges[i] = ranges
 
@@ -277,9 +283,9 @@ class DroneEnv(VecEnv):
             rows, cols = np.unravel_index(order, (self._grid.n_rows, self._grid.n_cols))
             cx, cy = self._grid.cell_cx[i][ks, rows, cols], self._grid.cell_cy[i][ks, rows, cols]
 
-            rel = np.stack([cx - xyz[:, 0, None], cy - xyz[:, 1, None], np.zeros((n_i, k))], axis=2) @ R
+            rel = np.einsum('nji,nkj->nki', Rz, np.stack([cx - xyz[:, 0, None], cy - xyz[:, 1, None]], axis=2))
             return (
-                np.concatenate([rel[..., :2], conf[ks, rows, cols][..., None]], axis=2),
+                np.concatenate([rel, conf[ks, rows, cols][..., None]], axis=2),
                 cx, cy
             )
 
@@ -292,7 +298,7 @@ class DroneEnv(VecEnv):
         arrived = np.linalg.norm(self._cur_cell[i] - xyz[:, :2], axis=1) < self._grid.cell_size
         sw = done_with_it | arrived
         self._cur_cell[i[sw]] = np.stack([cell_center_x[sw, 0], cell_center_y[sw, 0]], axis=1)
-        self._obs[i[sw], XY] = self._cur_cell[i[sw]] - xyz[sw, :2]
+        self._obs[i[sw], XY] = np.einsum('nji,nj->ni', Rz[sw], self._cur_cell[i[sw]] - xyz[sw, :2])
         self._prev_dist[i[sw]] = np.linalg.norm(self._obs[i[sw], XY], axis=1)
 
         self._obs[i, OBSTACLES] = self._k_obstacles[i].reshape(len(i), -1)
