@@ -178,12 +178,13 @@ class DroneEnv(VecEnv):
             self._done_reason[k] = "TimeLimit.truncated"
 
         # crashed: AGL < 0.1m or above 30m AGL ceiling or obstacle within drone radius
-        crashed = np.zeros((self.num_envs,), dtype=bool)
         crashed = (self._obs[:, ELEV.start] < 0.1) | (self._obs[:, ELEV.start+1] < 0.0)
-        crashed |= (self._lidar_ranges[:].min(axis=1) <= self._drone_radius)
+        tree_crashed = self._lidar_ranges[:].min(axis=1) <= self._drone_radius
+
+        crashed |= tree_crashed
         self._done[crashed] = True
         for k in np.where(crashed)[0]:
-            self._done_reason[k] = "terminated"
+            self._done_reason[k] = "tree_crash" if tree_crashed[k] else "ground_crash"
             
         # if drone flies outside from geofenced area
         # specifically for stopping pbrs reward from flipping if it goes too far determinstically

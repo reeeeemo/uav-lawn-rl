@@ -14,18 +14,23 @@ TOTAL_TIMESTEPS = int(3e7)
 class ConfLogger(BaseCallback):
     def __init__(self):
         super().__init__()
-        self.vals = []
+        self.vals = {}
     
     def _on_step(self):
         for k, (info, done) in enumerate(zip(self.locals["infos"], self.locals["dones"])):
             if done:
-                self.vals.append(info["terminal_conf_mean"])
+                self.vals.setdefault(info["termination_reason"], []).append(info["terminal_conf_mean"])
         return True
     
     def _on_rollout_end(self):
-        if self.vals:
-            self.logger.record("rollout/final_confidence", np.mean(self.vals))
-            self.vals.clear()
+        for r in ("tree_crash", "ground_crash", "lost", "complete", "TimeLimit.truncated"):
+            self.vals.setdefault(r, [])
+
+        total = sum(len(v) for v in self.vals.values())
+        for reason, v in self.vals.items():
+            self.logger.record(f"term/{reason}_frac", len(v) / total)
+            self.logger.record(f"term/{reason}_conf", np.mean(v))
+        self.vals.clear()
 
 def get_args():
     parser = argparse.ArgumentParser()

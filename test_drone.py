@@ -12,6 +12,8 @@ from drone.drone_logger import DroneLogger
 
 import matplotlib.pyplot as plt
 
+N_TIMES = 1
+
 def get_args():
     parser = argparse.ArgumentParser()
 
@@ -33,6 +35,7 @@ def run_rollouts(model, env, save_path: Path, n_rollouts: int = 10):
         traj = np.zeros((max_ep_len, 3), dtype=np.float32)
         rpy = np.zeros((max_ep_len, 3), dtype=np.float32)
         conf = np.zeros((max_ep_len, g.n_rows, g.n_cols), dtype=np.float32)
+        lidars = np.zeros((max_ep_len, 48))
         obs, done, ep_len = env.reset(), False, 0
         total_rew = 0.0
         
@@ -46,6 +49,7 @@ def run_rollouts(model, env, save_path: Path, n_rollouts: int = 10):
             traj[ep_len] = infos[0]["terminal_global_observation"] if done[0] else env.drone_pos[0]
             rpy[ep_len] = infos[0]["terminal_global_rpy"] if done[0] else env.drone_rpy[0]
             conf[ep_len] = infos[0]["terminal_confidence"] if done[0] else g.confidence[0]
+            lidars[ep_len] = infos[0]["terminal_lidar"] if done[0] else env.lidar_ranges[0]
             ep_len += 1
             total_rew += rew
 
@@ -61,7 +65,8 @@ def run_rollouts(model, env, save_path: Path, n_rollouts: int = 10):
             rpy=rpy[:ep_len],
             conf = conf[:ep_len], 
             xe=xe, ye=ye,
-            obstacles=obstacles
+            obstacles=obstacles,
+            lidars=lidars[:ep_len]
         )
         print(f"Episode ended: step={ep_len}. rew={total_rew.item()}\n\n")
         print(f"Reason for termination: {infos[0]['termination_reason']}")
@@ -77,34 +82,37 @@ def main():
     ### load weights / normalized weights / save_path ###
     w_path = Path(__file__).resolve().parent / args.w
     wn_path = Path(__file__).resolve().parent / args.wn
-    save_path = w_path.with_suffix("") / str(uuid.uuid4())
-    save_path.mkdir(parents=True, exist_ok=True)
 
-    ### run inference using loaded env, model and gather stats ###
-    init_poly = np.array([[0,0],[58,8],[52,42],[6,34]], dtype=np.float32)
-    env = VecNormalize.load(
-        wn_path, 
-        DroneEnv(
-            init_polygon=init_poly, 
-            num_envs=1, 
-            max_objs=66
+    for n in range(N_TIMES):
+        save_path = w_path.with_suffix("") / str(uuid.uuid4())
+        save_path.mkdir(parents=True, exist_ok=True)
+
+        ### run inference using loaded env, model and gather stats ###
+        init_poly = np.array([[0,0],[58,8],[52,42],[6,34]], dtype=np.float32)
+        env = VecNormalize.load(
+            wn_path, 
+            DroneEnv(
+                init_polygon=init_poly, 
+                num_envs=1, 
+                max_objs=66
+            )
         )
-    )
-    env.training = False
-    env.norm_reward = False
-    model = PPO.load(w_path, env=env)
-    np.random.seed(args.seed)
-    torch.manual_seed(args.seed)
-    run_rollouts(model, env, save_path, n_rollouts=args.rollouts)
+        env.training = False
+        env.norm_reward = False
+        model = PPO.load(w_path, env=env)
+        np.random.seed(args.seed + n)
+        torch.manual_seed(args.seed + n)
+        run_rollouts(model, env, save_path, n_rollouts=args.rollouts)
 
-    ### plot all logged data to save path ###
-    data_keys = ["traj", "rpy", "conf", "xe", "ye", "obstacles"]
-    data = [fn for fn in glob(f"{str(save_path)}/rollout_*")]
-    logger = DroneLogger(sim_dt=env.sim_dt, save_path=save_path)
-    logger.load_data(data, data_keys)
-    logger.log_trajectories()
-    logger.log_conf_map(polygon=init_poly)
-    logger.log_video(polygon=init_poly)
+        ### plot all logged data to save path ###
+        data_keys = ["traj", "rpy", "conf", "xe", "ye", "obstacles", "lidars"]
+        data = [fn for fn in sorted(glob(f"{str(save_path)}/rollout_*"))]
+        logger = DroneLogger(sim_dt=env.sim_dt, save_path=save_path)
+        logger.load_data(data, data_keys)
+        logger.log_trajectories()
+        logger.log_conf_map(polygon=init_poly)
+        logger.log_video(polygon=init_poly)
+        logger.log_lidar_video(polygon=init_poly)
     
 if __name__ == "__main__":
     main()

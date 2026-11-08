@@ -3,6 +3,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.colors import Normalize
 from matplotlib.animation import FuncAnimation, PillowWriter
+from matplotlib.patches import Circle
 
 class DroneLogger:
     def __init__(self, sim_dt: float, save_path: str):
@@ -123,7 +124,12 @@ class DroneLogger:
         fig, ax = plt.subplots(figsize=(8,6))
         mesh = ax.pcolormesh(xe, ye, conf[0], vmin=0, vmax=1)
         ax.plot(*np.vstack([polygon, polygon[0]]).T, "k-", lw=1)
-        ax.scatter(obstacles[:, 0], obstacles[:, 1], c="black", edgecolors="k", s=25, linewidth=0.6, zorder=5)
+        
+        #ax.scatter(obstacles[:, 0], obstacles[:, 1], c="black", edgecolors="k", s=25, linewidth=0.6, zorder=5)
+        for ox, oy in obstacles[np.isfinite(obstacles[:, 0]), :2]:
+            ax.add_patch(Circle((ox, oy), 0.5, color="k", zorder=5))
+            ax.add_patch(Circle((ox, oy), 0.8, fill=False, ls="--", lw=0.6, ec="r", zorder=5))
+        
         dot, = ax.plot([], [], "ro", ms=8)
         trail, = ax.plot([], [], "r-", lw=1, alpha=0.5)
         fig.colorbar(mesh, ax=ax, label="confidence (1-P)")
@@ -156,5 +162,46 @@ class DroneLogger:
             plt.savefig(f"{self.save_path}/conf_map_{i}.jpg", dpi=150)
             plt.close(fig)
 
-    def log_lidar_map(self, polygon):
-        pass
+    def log_lidar_video(self, polygon, r_max=12.0, stride=5, fps=20):
+        """Log a video of the drone's lidar sectors: red where an obstacle is in range, green otherwise."""
+        traj, lidars = self.data.get("traj", None), self.data.get("lidars", None)
+        obstacles, headings = self.data.get("obstacles", None), self.data.get("rpy", None)
+        if any(v is None for v in [traj, lidars, obstacles, headings]):
+            return
+        traj, lidars, obstacles, headings = traj[0], lidars[0], obstacles[0], headings[0]
+
+        n_sec = lidars.shape[1]
+        theta = np.arange(n_sec) * 2 * np.pi / n_sec  # sector centers clockwise
+
+        fig, ax = plt.subplots(figsize=(8, 6))
+        ax.plot(*np.vstack([polygon, polygon[0]]).T, "k-", lw=1)
+        for ox, oy in obstacles[np.isfinite(obstacles[:, 0]), :2]:
+            ax.add_patch(Circle((ox, oy), 0.5, color="k", zorder=5))
+            ax.add_patch(Circle((ox, oy), 0.8, fill=False, ls="--", lw=0.6, ec="r", zorder=5))
+
+        beams = LineCollection([], linewidths=0.8, zorder=6)
+        ax.add_collection(beams)
+        dot, = ax.plot([], [], "ro", ms=8, zorder=7)
+        trail, = ax.plot([], [], "r-", lw=1, alpha=0.5)
+
+        ax.set_aspect("equal")
+        ax.set_xlim(min(polygon[:, 0].min(), traj[:, 0].min()) - r_max, max(polygon[:, 0].max(), traj[:, 0].max()) + r_max)
+        ax.set_ylim(min(polygon[:, 1].min(), traj[:, 1].min()) - r_max, max(polygon[:, 1].max(), traj[:, 1].max()) + r_max)
+
+        red, green = np.array([0.85, 0.1, 0.1, 0.9]), np.array([0.1, 0.65, 0.2, 0.35])
+
+        def frame(k):
+            """Callback per-frame to animate drone moving and lidar on obstacles"""
+            x, y = traj[k, :2]
+            ang = headings[k, 2] + theta
+            ends = np.column_stack([x + lidars[k] * np.cos(ang), y + lidars[k] * np.sin(ang)])
+            beams.set_segments(np.stack([np.tile([x, y], (n_sec, 1)), ends], axis=1))
+            beams.set_color(np.where((lidars[k] < r_max)[:, None], red, green))
+            dot.set_data([x], [y])
+            trail.set_data(traj[:k, 0], traj[:k, 1])
+            ax.set_title(f"step {k}  |  closest {lidars[k].min():.1f} m")
+            return beams, dot, trail
+
+        anim = FuncAnimation(fig, frame, frames=range(0, len(traj), stride), blit=False)
+        anim.save(f"{self.save_path}/lidar_survey.gif", writer=PillowWriter(fps=fps))
+        plt.close(fig)
