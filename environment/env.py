@@ -29,7 +29,7 @@ class DroneEnv(VecEnv):
         self.obs_size = 23 + 48 + 8*3  # 71
         self.acts_size = 4
         self.num_envs = num_envs
-        self.ep_limit = 3000
+        self.ep_limit = 6000
         self.max_objs = max_objs
         self._drone_radius = 0.3  # safety room
         
