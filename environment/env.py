@@ -202,7 +202,6 @@ class DroneEnv(VecEnv):
         
         self._reward[self._done & (crashed | lost)] = -150.0
         self._reward[self._done & timeout & ~complete] = 0.0
-        self._reward[self._done & complete] = 50.0
         
         excess_change = np.maximum(0.0, np.abs(action[~self._done] - self._prev_action[~self._done]) - 0.5).sum(axis=1)
 
@@ -212,9 +211,17 @@ class DroneEnv(VecEnv):
         # note that the main reward stems from maximizing certainty in a cell.
         # also give rew if any grid cell has just crossed the confidence threshold of 95% #
         # https://arxiv.org/pdf/2402.07411
+        inside = self._grid.inside_cells
+        n_left = (inside & (self._grid.confidence <= 0.95)).sum(axis=(1, 2))
+        n_before = np.maximum(n_left + self._cells_done, 1)
+        bonus = 20.0 / n_before * self._cells_done
+        
+        self._reward[self._done & complete] = 50.0 + bonus[self._done & complete]
+
         dist = np.linalg.norm(self._obs[:, XY], axis=1)
         self._reward[~self._done] = (
-            (100.0 / self._grid.inside_cells.sum(axis=(1,2)))[~self._done] * self._cells_done[~self._done] +
+            bonus[~self._done] + 
+            #(100.0 / self._grid.inside_cells.sum(axis=(1,2)))[~self._done] * self._cells_done[~self._done] +
             self._info_gain[~self._done] +
             0.1 * (self._prev_dist[~self._done] - self.gamma * dist[~self._done]) +
             -0.001 * np.linalg.norm(self._obs[~self._done, LIN_VEL], axis=1) +
