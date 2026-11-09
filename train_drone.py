@@ -9,7 +9,7 @@ import uuid
 
 from environment.env import DroneEnv
 
-TOTAL_TIMESTEPS = int(3e7)
+TOTAL_TIMESTEPS = int(4e7)
 
 class ConfLogger(BaseCallback):
     def __init__(self):

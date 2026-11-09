@@ -121,6 +121,7 @@ class DroneEnv(VecEnv):
             info[k]["terminal_conf_mean"] = self._grid.confidence[k][self._grid.inside_cells[k]].mean()
             info[k]["TimeLimit.truncated"] = self._done_reason[k] == "TimeLimit.truncated"
             info[k]["termination_reason"] = self._done_reason[k]
+            info[k]["terminal_lidar"] = self._lidar_ranges[k].copy()
             info[k]["episode"] = {
                 "r": float(np.sum(self._rewards[k])),
                 "l": len(self._rewards[k])
@@ -220,11 +221,12 @@ class DroneEnv(VecEnv):
         self._reward[self._done & complete] = 50.0 + bonus[self._done & complete]
 
         dist = np.linalg.norm(self._obs[:, XY], axis=1)
+        
         self._reward[~self._done] = (
             bonus[~self._done] + 
             #(100.0 / self._grid.inside_cells.sum(axis=(1,2)))[~self._done] * self._cells_done[~self._done] +
             self._info_gain[~self._done] +
-            0.1 * (self._prev_dist[~self._done] - self.gamma * dist[~self._done]) +
+            0.5 * (self._prev_dist[~self._done] - self.gamma * dist[~self._done]) +
             -0.001 * np.linalg.norm(self._obs[~self._done, LIN_VEL], axis=1) +
             -0.001 * np.linalg.norm(self._obs[~self._done, ANG_VEL], axis=1) +
             -0.01 * excess_change #np.linalg.norm(action[~self._done] - self._prev_action[~self._done], axis=1)

@@ -105,7 +105,7 @@ class DroneLogger:
         self._plot_xy(traj, all_speeds, norm)
         self._plot_xz(traj, all_speeds, norm)
     
-    def log_video(self, polygon, stride=5, fps=20):
+    def log_video(self, polygon, r_max=12.0, stride=5, fps=20):
         """Log video representation of drone navigating a polygon."""
         # get all data
         traj, conf = self.data.get("traj", None), self.data.get("conf", None)
@@ -133,6 +133,10 @@ class DroneLogger:
         dot, = ax.plot([], [], "ro", ms=8)
         trail, = ax.plot([], [], "r-", lw=1, alpha=0.5)
         fig.colorbar(mesh, ax=ax, label="confidence (1-P)")
+        
+        ax.set_aspect("equal")
+        ax.set_xlim(min(polygon[:, 0].min(), traj[:, 0].min()) - r_max, max(polygon[:, 0].max(), traj[:, 0].max()) + r_max)
+        ax.set_ylim(min(polygon[:, 1].min(), traj[:, 1].min()) - r_max, max(polygon[:, 1].max(), traj[:, 1].max()) + r_max)
         
         def frame(k):
             """Callback per-frame to animate drone moving and confidence updating."""

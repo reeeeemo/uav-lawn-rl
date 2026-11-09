@@ -12,7 +12,7 @@ from drone.drone_logger import DroneLogger
 
 import matplotlib.pyplot as plt
 
-N_TIMES = 1
+N_TIMES = 5
 
 def get_args():
     parser = argparse.ArgumentParser()
