@@ -17,6 +17,8 @@ class Grid:
             return
 
         self.max_objs = max_n_objs
+        self.obj_cap = 0
+        self.obj_min = 0
         self.n_envs = polygon.shape[0]
         self.num_objs = np.full((self.n_envs,), self.max_objs)
         self._obj_xyz = np.zeros((self.n_envs, self.max_objs, 3), dtype=np.float32)
@@ -66,7 +68,7 @@ class Grid:
             i = np.arange(0, self.n_envs)
         self.filter.reset(i)
 
-        self.num_objs[i] = np.random.randint(15, self.max_objs+1, (len(i),), dtype=int)
+        self.num_objs[i] = np.random.randint(self.obj_min, self.obj_cap + 1, (len(i),), dtype=int)
 
         for k in i:
             self.noiser.reset(seed=np.random.randint(0, 100_000))
@@ -178,6 +180,6 @@ class Grid:
 
 
 if __name__ == "__main__":
-    grid = Grid(np.array([[[0,0],[30,5],[25,20],[5,15]]], dtype=np.float32), 40)
+    grid = Grid(np.array([[[0,0],[30,5],[25,20],[5,15]]], dtype=np.float32), 250)
     grid.plot()
     plt.show(block=True)

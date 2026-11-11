@@ -1,5 +1,4 @@
 from stable_baselines3.ppo import PPO
-from stable_baselines3.common.vec_env import VecNormalize
 from stable_baselines3.common.callbacks import BaseCallback
 import numpy as np
 import argparse
@@ -8,8 +7,13 @@ import torch
 import uuid
 
 from environment.env import DroneEnv
+from environment.env import OBSTACLES
+
+from utils.normalize import SelectiveVecNormalize
 
 TOTAL_TIMESTEPS = int(4e7)
+
+
 
 class ConfLogger(BaseCallback):
     def __init__(self):
@@ -31,6 +35,10 @@ class ConfLogger(BaseCallback):
             self.logger.record(f"term/{reason}_frac", len(v) / total)
             self.logger.record(f"term/{reason}_conf", np.mean(v))
         self.vals.clear()
+        
+        venv = self.training_env.venv
+        venv.curriculum_callback()
+        self.logger.record("curriculum/obj_cap", venv._grid.obj_cap)
 
 def get_args():
     parser = argparse.ArgumentParser()
@@ -57,11 +65,16 @@ def main():
     dir_path = Path(__file__).resolve().parent / args.save_dir / str(uuid.uuid4())
     dir_path.mkdir(parents=True, exist_ok=True)
 
-    _env = DroneEnv(np.array([[0,0],[58,8],[52,42],[6,34]], dtype=np.float32), args.envs)
+    _env = DroneEnv(
+        init_polygon=np.array([[0,0],[58,8],[52,42],[6,34]], dtype=np.float32), 
+        num_envs=args.envs,
+        init_objs=15,
+        max_objs_target=125
+    )
     if args.wn:
-        env = VecNormalize.load(args.wn, _env)
+        env = SelectiveVecNormalize.load(args.wn, _env)
     else:
-        env = VecNormalize(_env)
+        env = SelectiveVecNormalize(_env, exclude_indices=range(OBSTACLES.start, OBSTACLES.stop))
     
     if args.w is not None:
         model = PPO.load(args.w, env=env)
@@ -72,7 +85,7 @@ def main():
             tensorboard_log=str(dir_path),
             policy="MlpPolicy",
             policy_kwargs=dict(activation_fn=torch.nn.ReLU,
-                            net_arch=dict(pi=[64,64], vf=[64,64])),
+                            net_arch=dict(pi=[256,256], vf=[256,256])),
             env=env,
             gae_lambda=0.95,
             gamma=0.999,

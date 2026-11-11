@@ -9,6 +9,7 @@ from glob import glob
 
 from environment.env import DroneEnv
 from drone.drone_logger import DroneLogger
+from utils.normalize import SelectiveVecNormalize
 
 import matplotlib.pyplot as plt
 
@@ -94,7 +95,8 @@ def main():
             DroneEnv(
                 init_polygon=init_poly, 
                 num_envs=1, 
-                max_objs=66
+                init_objs=90,
+                max_objs_target=90
             )
         )
         env.training = False

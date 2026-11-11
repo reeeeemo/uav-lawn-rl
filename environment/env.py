@@ -6,6 +6,7 @@ import torch
 from environment.grid import Grid
 from utils.camera import Camera
 from utils.lidar import RPlidar
+from collections import deque
 
 XY = slice(0, 2)
 ELEV = slice(2, 4)
@@ -14,7 +15,7 @@ LIN_VEL = slice(13, 16)
 ANG_VEL = slice(16, 19)
 PREV_A = slice(19, 23)
 OBSTACLES = slice(23, 71)  # 48 lidar sectors
-CELLS = slice(71, 95)
+#CELLS = slice(71, 95)
 
 
 class DroneEnv(VecEnv):
@@ -22,16 +23,16 @@ class DroneEnv(VecEnv):
 
     Allows for multiple environments.
     """
-    def __init__(self, init_polygon: np.ndarray, num_envs: int = 10, max_objs: int = 66):
+    def __init__(self, init_polygon: np.ndarray, num_envs: int = 10, init_objs: int = 0, max_objs_target: int = 66, max_memory_space: int = 500):
         self.wrapper = Drone(num_envs)
 
         ### PPO OBS / ACTION VARS ###
-        self.obs_size = 23 + 48 + 8*3  # 71
+        self.obs_size = 23 + 48 #+ 8*3  # 71
         self.acts_size = 4
         self.num_envs = num_envs
         self.ep_limit = 6000
-        self.max_objs = max_objs
-        self._drone_radius = 0.3  # safety room
+        self.max_objs = max_objs_target
+        self._drone_radius = 0.4  # originally 0.3
         
         self._camera = Camera()
         self._lidar = RPlidar()
@@ -39,7 +40,7 @@ class DroneEnv(VecEnv):
         self._obs = np.zeros((self.num_envs, self.obs_size), dtype=np.float32)
         self._drone_pos = np.zeros((self.num_envs, 3), dtype=np.float32)
         
-        # 48 lidar sectors: normalized range, -1 touching, +1 clear
+        # 48 lidar sectors: normalized range, 1 touching, 0 clear
         self._k_obstacles = np.zeros((self.num_envs, self._lidar.n_sectors), dtype=np.float32)
         self._k_confidence_cells = np.zeros((self.num_envs, 8, 3), dtype=np.float32)
         self._lidar_ranges = np.zeros((self.num_envs, self._lidar.n_sectors), dtype=np.float32)  # unnormalized
@@ -50,7 +51,7 @@ class DroneEnv(VecEnv):
         # [x_vel, y_vel, z_vel]
         # [roll_vel, pitch_vel, yaw_vel]
         # [prev_thrust, prev_roll, prev_pitch, prev_yaw]
-        # 24 lidar sector ranges (body frame, normalized)
+        # 48 lidar sector ranges (body frame, normalized)
         # 8 x [dx, dy, conf] lowest confidence cells in body-frame
         self.observation_space = spaces.Box(
             np.ones(self.obs_size) * -np.inf,
@@ -66,6 +67,8 @@ class DroneEnv(VecEnv):
 
         self._reward = np.zeros(self.num_envs, dtype=np.float32)
         self._rewards = [[] for _ in range(self.num_envs)]
+        self.ep_success = deque(maxlen=max_memory_space)
+        
 
         ### STATE VARIABLES ###
         self._done = np.zeros((self.num_envs,), dtype=bool)
@@ -81,6 +84,7 @@ class DroneEnv(VecEnv):
         if init_polygon.ndim == 2:
             init_polygon = np.repeat(init_polygon[None], num_envs, axis=0)
         self._grid = Grid(polygon=init_polygon, max_n_objs=self.max_objs)
+        self._grid.obj_cap = init_objs
         self._cur_cell = np.stack([self._grid.xmins, self._grid.ymins], axis=1).astype(np.float32) 
         self._field_center = init_polygon.mean(axis=1).astype(np.float32)
         self._d_floor = np.zeros((self.num_envs,), dtype=np.float32)
@@ -127,6 +131,8 @@ class DroneEnv(VecEnv):
                 "l": len(self._rewards[k])
             }
             info[k]["terminal_confidence"] = self._grid.confidence[k].copy()
+            
+            self.ep_success.append(self._done_reason[k] == "complete")
 
         done_arr = self._done.copy()
         self.reset(np.where(self._done)[0])
@@ -161,7 +167,7 @@ class DroneEnv(VecEnv):
         floor = self._grid.height(x, y, self._grid.cell_size, i)
         self.wrapper.xyz[i, 2] = -torch.as_tensor(floor + 0.3, dtype=torch.float32)
         
-        self._k_obstacles[i] = 1.0  # clear
+        self._k_obstacles[i] = 0.0  # clear instead of 1.0
         self._k_confidence_cells[i] = 0
 
         self._update_detections_grid(drone_state, i)
@@ -217,17 +223,29 @@ class DroneEnv(VecEnv):
         n_left = (inside & (self._grid.confidence <= 0.95)).sum(axis=(1, 2))
         n_before = np.maximum(n_left + self._cells_done, 1)
         bonus = 20.0 / n_before * self._cells_done
-        
         self._reward[self._done & complete] = 50.0 + bonus[self._done & complete]
 
         dist = np.linalg.norm(self._obs[:, XY], axis=1)
         
+        ### penalty for closing in too fast to a obstacle ###
+        # get distance towards obstacle
+        rel = self._grid.obj_xyz[:, :, :2] - self._drone_pos[:, None, :2]
+        d = np.linalg.norm(rel, axis=-1)
+        vel = self.wrapper.lin_vel[:, :2].numpy()
+        
+        # find closing distance and if its less than 1 second until impact, give a negative rew
+        closing = np.einsum('nj,nkj->nk', vel, rel / np.maximum(d, 1e-6)[..., None])
+        gap = d - 0.5 - self._drone_radius
+        ttc = np.where(closing > 0.1, gap /closing, np.inf)  # closing distance will cause collision
+        ttc = np.nan_to_num(np.nanmin(np.where(np.isfinite(d), ttc, np.inf), axis=1), nan=np.inf)
+        ttc_pen = np.clip(1.0 - ttc / 1.0, 0.0, 1.0) ** 2  # less than 1 second until impact
+        
         self._reward[~self._done] = (
             bonus[~self._done] + 
-            #(100.0 / self._grid.inside_cells.sum(axis=(1,2)))[~self._done] * self._cells_done[~self._done] +
             self._info_gain[~self._done] +
             0.5 * (self._prev_dist[~self._done] - self.gamma * dist[~self._done]) +
             -0.001 * np.linalg.norm(self._obs[~self._done, LIN_VEL], axis=1) +
+            -0.1 * ttc_pen[~self._done] + 
             -0.001 * np.linalg.norm(self._obs[~self._done, ANG_VEL], axis=1) +
             -0.01 * excess_change #np.linalg.norm(action[~self._done] - self._prev_action[~self._done], axis=1)
         )
@@ -270,14 +288,17 @@ class DroneEnv(VecEnv):
 
         self._obs[i, ELEV] = get_cur_elevation()
 
+        ### TODO: CHANGE THIS SNIPPET IF THIS CODE WORKS ###
         ### mimic rotating 2D lidar for obstacles using exact sectors ###
         # follows https://arxiv.org/pdf/2307.14313 normalization schema in 3.2 for all ranges #
         def get_lidar_scan():
             ranges = self._lidar.measure(self._grid.obj_xyz[i], xyz, yaw)
             self._lidar_ranges[i] = ranges
 
-            h = self._lidar.range_radius / 2
-            return (ranges - h) / h
+            #h = self._lidar.range_radius / 2
+            R = self._lidar.range_radius
+            return np.clip((R - ranges) / (R - self._drone_radius), 0.0, 1.0)
+            #return (ranges - h) / h
 
         self._k_obstacles[i] = get_lidar_scan()
 
@@ -312,7 +333,7 @@ class DroneEnv(VecEnv):
         self._prev_dist[i[sw]] = np.linalg.norm(self._obs[i[sw], XY], axis=1)
 
         self._obs[i, OBSTACLES] = self._k_obstacles[i].reshape(len(i), -1)
-        self._obs[i, CELLS] = self._k_confidence_cells[i].reshape(len(i), -1)
+        #self._obs[i, CELLS] = self._k_confidence_cells[i].reshape(len(i), -1)
 
         
     def _update_detections_grid(self, drone_state, i: list[int] = None):
@@ -344,14 +365,26 @@ class DroneEnv(VecEnv):
             self._grid.cell_cy - xyz_all[:, 1, None, None],
             -self._grid.cell_heights - xyz_all[:, 2, None, None],
         ], axis=-1), axis=-1)
-        R_meas = 1 + 3 * (rng / 28.0) ** 2
+        R_meas = (1 + 3 * (rng / 28.0) ** 2)
 
         before = self._grid.confidence
         self._grid.update_certainties(np.nonzero(seen), det[seen].astype(np.float32), noise=R_meas[seen])
         self._info_gain[i] = (self._grid.confidence - before)[i].sum(axis=(1, 2))
         crossed = (before <= 0.95) & (self._grid.confidence > 0.95) & self._grid.inside_cells
         self._cells_done[i] = crossed[i].sum(axis=(1, 2))
-            
+    
+    def curriculum_callback(self):
+        """Increase # of obstacles if consistently successful during training."""
+        if not self.ep_success:
+            return
+
+        success_rate = sum(self.ep_success) / len(self.ep_success)
+        
+        ### if success over 50% make harder obstacles
+        if success_rate >= 0.50:
+            self._grid.obj_cap = min(self._grid.obj_cap + 15, self.max_objs)
+            self.ep_success.clear()
+    
     def step_async(self, actions):
         self._async_actions = actions
 
