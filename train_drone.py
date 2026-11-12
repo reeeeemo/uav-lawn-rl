@@ -1,5 +1,5 @@
 from stable_baselines3.ppo import PPO
-from stable_baselines3.common.callbacks import BaseCallback
+from utils.callbacks import ConfLogger, GradLogger
 import numpy as np
 import argparse
 from pathlib import Path
@@ -14,32 +14,6 @@ from utils.normalize import SelectiveVecNormalize
 TOTAL_TIMESTEPS = int(4e7)
 
 
-
-class ConfLogger(BaseCallback):
-    def __init__(self):
-        super().__init__()
-        self.vals = {}
-    
-    def _on_step(self):
-        for k, (info, done) in enumerate(zip(self.locals["infos"], self.locals["dones"])):
-            if done:
-                self.vals.setdefault(info["termination_reason"], []).append(info["terminal_conf_mean"])
-        return True
-    
-    def _on_rollout_end(self):
-        for r in ("tree_crash", "ground_crash", "lost", "complete", "TimeLimit.truncated"):
-            self.vals.setdefault(r, [])
-
-        total = sum(len(v) for v in self.vals.values())
-        for reason, v in self.vals.items():
-            self.logger.record(f"term/{reason}_frac", len(v) / total)
-            self.logger.record(f"term/{reason}_conf", np.mean(v))
-        self.vals.clear()
-        
-        venv = self.training_env.venv
-        venv.curriculum_callback()
-        self.logger.record("curriculum/obj_cap", venv._grid.obj_cap)
-
 def get_args():
     parser = argparse.ArgumentParser()
 
@@ -53,6 +27,8 @@ def get_args():
                         help="PPO weights")
     parser.add_argument('--wn', type=str, required=False, default=None,
                         help="VecNormalize weights")
+    parser.add_argument('--examine_grad', action='store_true',
+                        help="Whether to examine gradient stats or not.")
 
     return parser.parse_args()
 
@@ -101,7 +77,16 @@ def main():
             device="cpu",
             seed=args.seed     
         )
-    model.learn(total_timesteps=TOTAL_TIMESTEPS, progress_bar=False, callback=ConfLogger(), reset_num_timesteps=args.w is None)
+
+    callbacks = [ConfLogger()]
+    if args.examine_grad:
+        callbacks.append(GradLogger(save_dir=dir_path))
+    model.learn(
+        total_timesteps=TOTAL_TIMESTEPS, 
+        progress_bar=False, 
+        callback=callbacks, 
+        reset_num_timesteps=args.w is None
+    )
     model.save(str(dir_path))
     env.save(str(dir_path / "vec_normalize.pkl"))
 
