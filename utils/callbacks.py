@@ -89,7 +89,7 @@ class GradLogger(BaseCallback):
 
             # compares the weights before and after optimizer update
             # update_ratio: how much did the layer actually change in the update
-            # log_std: how much random exploration is policy still doing
+            # log_std: how much random exploration is policy still doing per action
             if n.endswith("weight"):
                 self.stats[("update_ratio", n)] = [((p.detach() - w0).norm() / (w0.norm() + 1e-8)).item()]
             if n == "log_std":
@@ -111,16 +111,17 @@ class GradLogger(BaseCallback):
         # l2_grad: is loss reaching the layer
         # grad_mean_abs: average per-weight grad size, comparable across layers of diff size
         # grad_std: is the gradient piled onto a few weights or spread across layer
-        # l2_weight: how big are weights (basically watch growth per action)
+        # l2_weight: how big are weights (basically watch growth per layer)
         for s, fn in GRADIENT_STATS.items():
             self.stats.setdefault((s, name), []).append(fn(grad, weight.detach()))
 
         # in_weight: how much does the network rely on each input group
         # in_grad: how hard is the loss pushing the connections to change
-        if name == "mlp_extractor.policy_net.0.weight":
+        # policy shows what inputs it relies on to pick actions, value net is which to predict return
+        if name in ("mlp_extractor.policy_net.0.weight", "mlp_extractor.value_net.0.weight"):
             for k, sl in GROUPS.items():
-                self.stats.setdefault(("in_weight", k), []).append(weight.detach()[:, sl].abs().mean().item())
-                self.stats.setdefault(("in_grad", k), []).append(grad[:, sl].abs().mean().item())
+                self.stats.setdefault((f"in_weight_{name.split('.')[1]}", k), []).append(weight.detach()[:, sl].abs().mean().item())
+                self.stats.setdefault((f"in_grad_{name.split('.')[1]}", k), []).append(grad[:, sl].abs().mean().item())
         
     def _on_training_end(self):
         for h in self._handles:

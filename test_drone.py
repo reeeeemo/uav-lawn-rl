@@ -8,7 +8,7 @@ import uuid
 from glob import glob
 
 from environment.env import DroneEnv
-from drone.drone_logger import DroneLogger
+from utils.loggers.drone_logger import DroneLogger
 from utils.normalize import SelectiveVecNormalize
 
 import matplotlib.pyplot as plt
