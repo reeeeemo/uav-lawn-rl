@@ -25,7 +25,7 @@ class GradPlotter:
         # get gradient and size of each weight parameter
         l2_grad = {l: v for l, v in self.data.get("l2_grad", {}).items() if l.endswith("weight")}
         l2_weight = {l: v for l, v in self.data.get("l2_weight", {}).items() if l.endswith("weight")}
-        if not l2_grad or not l2_weight
+        if not l2_grad or not l2_weight:
             return
 
         fig, axes = plt.subplots(2, 2, figsize=(12, 8), sharex=True)
