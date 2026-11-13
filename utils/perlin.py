@@ -7,8 +7,17 @@ class PerlinNoise:
     
     Source: https://mrl.cs.nyu.edu/~perlin/noise/
 
-    Args:
-        seed: random seed to generate permutations of a gradient
+    Parameters:
+    ----------
+    seed : int
+        random seed to generate permutations of a gradient
+
+    Attributes:
+    ----------
+    G : ndarray
+        array of all 8 directions of the gradient
+    p : ndarray
+        permutation of 0-256
     """
     def __init__(self, seed: int):
         self.G = np.array([

@@ -1,6 +1,5 @@
 from stable_baselines3.common.callbacks import BaseCallback, EvalCallback
 import numpy as np
-import torch
 from environment.env import XY, ELEV, ROT, LIN_VEL, ANG_VEL, PREV_A, OBSTACLES
 
 GROUPS = {
@@ -22,8 +21,13 @@ GRADIENT_STATS = {
 
 class ConfLogger(BaseCallback):
     """Callback function logging confidence and fraction of completion reason.
-    
+
     Inherits from BaseCallback (https://stable-baselines3.readthedocs.io/en/master/guide/callbacks.html).
+    
+    Attributes
+    ----------
+    vals : dict
+        # of times a environment ended because of reason
     """
     def __init__(self):
         super().__init__()
@@ -56,6 +60,28 @@ class GradLogger(BaseCallback):
     """Callback function logging gradient statistics.
     
     Inherits from BaseCallback.
+
+    Parameters
+    ----------
+    save_dir : str
+        path to save all graphs to
+    rate : float
+        step rate for saving graphs
+    
+    Attributes
+    ----------
+    rate : float
+        step rate for saving graphs
+    stats : dict
+        all gradient and weight stats updating during training
+    next_log : bool
+        next timestep log to hit
+    active : bool
+        whether to collect data (is timesteps at step rate)
+    w_before : dict
+        dict of parameters before optimizer update or grad descent
+    save_dir : str
+        path to save all graphs to
     """
     def __init__(self, save_dir, rate: float = 5e6):
         super().__init__()

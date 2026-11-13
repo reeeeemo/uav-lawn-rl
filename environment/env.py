@@ -18,9 +18,91 @@ OBSTACLES = slice(23, 71)  # 48 lidar sectors
 
 
 class DroneEnv(VecEnv):
-    """Custom gymnasium environment that simulates a drone.
+    """Custom gymnasium environment that simulates a drone surveying a field.
 
     Allows for multiple environments.
+
+    Parameters
+    ----------
+    init_polygon : ndarray
+        intial user-drawn polygon
+    num_envs : int
+        number of environments to run
+    init_objs : int
+        max number of objects initially to hit during curriculum learning (i, -)
+    max_objs_target : int
+        max number of objects to hit during curriculum learning (-, i)
+    max_memory_space : int
+        amount of deque space to verify % of completeness for curriculum learning
+    
+    Attributes
+    ----------
+    wrapper : Drone
+        underlying quadrotor wrapper for movement
+    obs_size : int
+        size of total observation space for policy
+    acts_size : int
+        size of total action space for policy
+    num_envs : int
+        number of environments to run
+    ep_limit : int
+        time limit for inference
+    max_objs : int
+        max number of objects to hit during curriculum learning (-, i)
+    drone_radius : float
+        general safety radius around drone to not hit else failure
+    camera : Camera
+        camera for surveying and observing surroundings (vectorized)
+    lidar : RPlidar
+        lidar for surveying obstacles / debris (vectorized)
+    obs : ndarray
+        current observations for each env
+    drone_pos : ndarray
+        global drone pos in world-frame
+    k_obstacles : ndarray
+        list of top k closest obstacles
+    lidar_ranges : ndarray
+        list of normalized lidar outputs for each env (grouped in sectors)
+    observation_space : Box
+        allowed observation space for policy
+    action_space : Box
+        allowed action space for policy
+    reward : ndarray
+        current episode reward for each environment
+    rewards : list
+        all rewards in episode given for each environment
+    ep_success : deque
+        revolving deque of successful/not episodes to evaluate for % of completeness
+    done : ndarray
+        whether each environment is done or not
+    done_reason : list
+        list for each env of how episode ended
+    prev_action : ndarray
+        previous action of drone for each environment
+    prev_dist : ndarray
+        previous distance crossed in one action for each env
+    cur_episodes : ndarray
+        current step # for each env
+    info_gain : ndarray
+        sums of new confidence value after surveying a step for each env
+    cells_done : ndarray
+        array of all cells currently completed for each env
+    visible_objs : ndarray
+        all current visible objects to the camera for each env
+    grid : Grid
+        each env's polygon in a fishnet grid to survey
+    cur_cell : ndarray
+        current cell target for each env's PBRS reward
+    field_center : ndarray
+        center of entire polygon for out of bound checks
+    d_floor : ndarray
+        minimum elevation found via rangefinder else drone crash
+    rangefinder_fov : int
+        fov of LIDAR for ground
+    sim_dt : float
+        simulation deltatime
+    gamma : float
+        reward discount for PPO
     """
     def __init__(self, init_polygon: np.ndarray, num_envs: int = 10, init_objs: int = 0, max_objs_target: int = 66, max_memory_space: int = 500):
         self.wrapper = Drone(num_envs)

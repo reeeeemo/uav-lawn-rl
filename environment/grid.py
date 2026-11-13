@@ -10,6 +10,60 @@ class Grid:
         [n x m] grid given a polygon boundary.
 
         Supports batching, object generation, and heightmaps for both ground and tree canopies.
+
+        Parameters
+        ----------
+        polygon : ndarray
+            batched initial polygons to generate fishnet boundary over
+        max_n_objs : int
+            maximum random objects to generate (-, i)
+        
+        Attributes
+        ----------
+        max_objs : int
+            maximum random objects to generate (-, i)
+        obj_cap : int
+            current cap of random objects to generate (-, i)
+        obj_min : int
+            minimum # of random objects to generate (i, -)
+        n_envs : int
+            # of environments batched
+        num_objs : ndarray
+            current number of objects per grid
+        obj_xyz : ndarray
+            current xyz of objects per grid
+        cell_size : int
+            size in (m) of cells
+        polygon : ndarray
+            all initial polygons
+        (xmins, xmaxs) : (ndarray, ndarray)
+            list of all minimum and maximum x values in grids
+        (ymins, ymaxs) : (ndarray, ndarray)
+            list of all minimum and maximum y values in grids
+        n_cols : int
+            number of total grid columns
+        n_rows : int
+            number of total grid rows
+        cells : ndarray
+            lower left corner of each cell
+        filter : CertaintyKalmanFilter
+            kalman filter for producing certainty/confidence of surveyed/objects or not
+        polygon_path : list
+            list of each grid's polygon in Path for intersection tests (inside or not)
+        inside_cells : ndarray
+            each grid's cells that are inside of the polygon
+        noiser : PerlinNoise
+            perlin noiser for generating noisemaps of terrain / ceilings
+        terrain_amp : ndarray
+            amplitude of noiser
+        terrain_freq : ndarray
+            frequency of noiser
+        cell_heights : ndarray
+            heights of each cell 
+        (cell_cx, cell_cy) : (ndarray, ndarray)
+            x and y centers of each cell
+        all_centers : ndarray
+            [x, y] stacked centers of each cell
     """
     def __init__(self, polygon: np.ndarray, max_n_objs: int):
         if polygon.ndim != 3:
