@@ -3,7 +3,7 @@ import matplotlib.pyplot as plt
 from pathlib import Path
 
 class GradPlotter:
-    """Plots interesting data on gradient backflow and weight of parameters.
+    """Plots data on gradient backflow and weight of parameters.
     
     Parameters
     ----------
@@ -60,18 +60,69 @@ class GradPlotter:
         fig.savefig(self.save_path / "l2.png")
         
 
-    def log_grad(self):
-        """Log std of gradient over all layers in minibatch."""
-        pass
+    def log_grad_std(self):
+        """Log the std / mean_abs of gradient over all layers in minibatch."""
+        # should be pretty even considering its divided by the absolute mean per layer
+        std = {l: v for l, v in self.data.get("grad_std", {}).items() if l.endswith("weight")}
+        mab = self.data.get("grad_mean_abs")
+        if not std or not mab:
+            return
+
+        fig, axs = plt.subplots(1, 2, figsize=(12, 4), sharex=True)
+        for layer, stat in std.items():
+            col = 1 if "value_net" in layer else 0
+            axs[col].plot(self.timesteps, [np.median(s / (m + 1e-12)) for s, m in zip(stat, mab[layer])], marker="o", label=layer)
+        for ax, title in zip(axs.flat, ("policy net", "value net")):
+            ax.set_title(title)
+            ax.legend(fontsize=7)
+
+        fig.tight_layout()
+        fig.savefig(self.save_path / "grad_std.png")
 
     def log_inputs(self):
         """Log average size of input groups."""
         # weights = strong or weak effect on network
         # gradient = how much training is forcing weights to change
-        pass
+        keys = [
+            ["in_weight_policy_net", "in_weight_value_net"],
+            ["in_grad_policy_net", "in_grad_value_net"]
+        ]
+
+        if not all(k in self.data for row in keys for k in row):
+            return
+
+        fig, axs = plt.subplots(2, 2, figsize=(12, 8), sharex=True)
+        for r, row in enumerate(keys):
+            for c, key in enumerate(row):
+                for group, vals in self.data[key].items():
+                    if r == 0:
+                        y = [v[-1] for v in vals]  # last minibatch value
+                    else:
+                        y = np.array([np.median(v) for v in vals])  # every group starts at 1
+                        y = y / y[0]
+                    axs[r, c].plot(self.timesteps, y, marker="o", label=group)
+                axs[r, c].set_title(key)
+                axs[r, c].legend(fontsize=7)
+
+        fig.tight_layout()
+        fig.savefig(self.save_path / "inputs.png")
 
     def log_std(self):
-        pass
+        """Plot log_std per action"""
+        ls = self.data.get("log_std", {}).get("value")
+        if ls is None:
+            return
+        ls = np.stack(ls)
+
+        fig, ax = plt.subplots(1, 1, figsize=(6, 4))
+        for i in range(ls.shape[1]):
+            ax.plot(self.timesteps, ls[:, i], marker="o", label=f"action {i}")
+
+        ax.set_title("log_std per action")
+        ax.legend(fontsize=7)
+
+        fig.tight_layout()
+        fig.savefig(self.save_path / "log_std.png")
 
     def log_update_ratio(self):
         """Log the rate of change per layer after optim and clip across each minibatch."""

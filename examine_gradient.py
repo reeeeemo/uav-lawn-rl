@@ -35,6 +35,9 @@ def main():
     plotter.load_data(data, data_keys)
     plotter.log_l2()
     plotter.log_update_ratio()
+    plotter.log_grad_std()
+    plotter.log_std()
+    plotter.log_inputs()
 
 if __name__ == "__main__":
     main()
