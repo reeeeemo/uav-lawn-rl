@@ -10,7 +10,7 @@ GROUPS = {
     "LIN_VEL": LIN_VEL, 
     "ANG_VEL": ANG_VEL, 
     "PREV_A": PREV_A, 
-    "LIDAR": OBSTACLES
+    "LIDAR": OBSTACLES,
 }
 
 GRADIENT_STATS = {

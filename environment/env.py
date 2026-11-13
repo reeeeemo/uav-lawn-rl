@@ -15,7 +15,6 @@ LIN_VEL = slice(13, 16)
 ANG_VEL = slice(16, 19)
 PREV_A = slice(19, 23)
 OBSTACLES = slice(23, 71)  # 48 lidar sectors
-#CELLS = slice(71, 95)
 
 
 class DroneEnv(VecEnv):
@@ -27,7 +26,7 @@ class DroneEnv(VecEnv):
         self.wrapper = Drone(num_envs)
 
         ### PPO OBS / ACTION VARS ###
-        self.obs_size = 23 + 48 #+ 8*3  # 71
+        self.obs_size = 23 + 48 # 71
         self.acts_size = 4
         self.num_envs = num_envs
         self.ep_limit = 6000
@@ -42,7 +41,6 @@ class DroneEnv(VecEnv):
         
         # 48 lidar sectors: normalized range, 1 touching, 0 clear
         self._k_obstacles = np.zeros((self.num_envs, self._lidar.n_sectors), dtype=np.float32)
-        self._k_confidence_cells = np.zeros((self.num_envs, 8, 3), dtype=np.float32)
         self._lidar_ranges = np.zeros((self.num_envs, self._lidar.n_sectors), dtype=np.float32)  # unnormalized
 
         # [dx, dy] drone relative to target cell
@@ -52,7 +50,6 @@ class DroneEnv(VecEnv):
         # [roll_vel, pitch_vel, yaw_vel]
         # [prev_thrust, prev_roll, prev_pitch, prev_yaw]
         # 48 lidar sector ranges (body frame, normalized)
-        # 8 x [dx, dy, conf] lowest confidence cells in body-frame
         self.observation_space = spaces.Box(
             np.ones(self.obs_size) * -np.inf,
             np.ones(self.obs_size) * np.inf, dtype=np.float32
@@ -168,7 +165,6 @@ class DroneEnv(VecEnv):
         self.wrapper.xyz[i, 2] = -torch.as_tensor(floor + 0.3, dtype=torch.float32)
         
         self._k_obstacles[i] = 0.0  # clear instead of 1.0
-        self._k_confidence_cells[i] = 0
 
         self._update_detections_grid(drone_state, i)
         self._compute_observations(np.zeros((self.num_envs, 4), dtype=np.float32), drone_state, i)
@@ -302,7 +298,7 @@ class DroneEnv(VecEnv):
 
         self._k_obstacles[i] = get_lidar_scan()
 
-        def get_top_k_lowest_conf_cells(k: int = 8):
+        def get_top_lowest_conf_cell():
             # get distance and make a mask so any cell picked is not overtop of the camera
             # tiebreaker is whether its under 95% confidence
             dist = np.hypot(self._grid.cell_cx[i] - xyz[:, 0, None, None], self._grid.cell_cy[i] - xyz[:, 1, None, None])
@@ -310,18 +306,15 @@ class DroneEnv(VecEnv):
             viewable = dist > near_edge[:, None, None]
         
             conf_m = np.where(self._grid.inside_cells[i] & viewable, conf > 0.95, np.inf)
-            order = np.lexsort((dist.reshape(n_i, -1), conf_m.reshape(n_i, -1)), axis=-1)[:, :k]
+            order = np.lexsort((dist.reshape(n_i, -1), conf_m.reshape(n_i, -1)), axis=-1)[:, :1]
             rows, cols = np.unravel_index(order, (self._grid.n_rows, self._grid.n_cols))
             cx, cy = self._grid.cell_cx[i][ks, rows, cols], self._grid.cell_cy[i][ks, rows, cols]
 
-            rel = np.einsum('nji,nkj->nki', Rz, np.stack([cx - xyz[:, 0, None], cy - xyz[:, 1, None]], axis=2))
             return (
-                np.concatenate([rel, conf[ks, rows, cols][..., None]], axis=2),
                 cx, cy
             )
 
-        k_ccs, cell_center_x, cell_center_y = get_top_k_lowest_conf_cells()
-        self._k_confidence_cells[i] = k_ccs
+        cell_center_x, cell_center_y = get_top_lowest_conf_cell()
 
         ### switch targets if high-confidence or arrived ###
         cur_r, cur_c, _ = self._grid.get_cur_cell(self._cur_cell[i, 0], self._cur_cell[i, 1], i)
@@ -333,7 +326,6 @@ class DroneEnv(VecEnv):
         self._prev_dist[i[sw]] = np.linalg.norm(self._obs[i[sw], XY], axis=1)
 
         self._obs[i, OBSTACLES] = self._k_obstacles[i].reshape(len(i), -1)
-        #self._obs[i, CELLS] = self._k_confidence_cells[i].reshape(len(i), -1)
 
         
     def _update_detections_grid(self, drone_state, i: list[int] = None):

@@ -98,11 +98,13 @@ class GradPlotter:
                     if r == 0:
                         y = [v[-1] for v in vals]  # last minibatch value
                     else:
-                        y = np.array([np.median(v) for v in vals])  # every group starts at 1
-                        y = y / y[0]
+                        y = [np.median(v) for v in vals]  # every group starts at 1
                     axs[r, c].plot(self.timesteps, y, marker="o", label=group)
                 axs[r, c].set_title(key)
                 axs[r, c].legend(fontsize=7)
+                
+                if r == 1:
+                    axs[r, c].set_yscale("log")
 
         fig.tight_layout()
         fig.savefig(self.save_path / "inputs.png")
