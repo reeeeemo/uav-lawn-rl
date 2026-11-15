@@ -41,23 +41,37 @@ class Camera:
         r = np.array([0.0, 1.0, 0.0])
         self.M = np.stack([r, np.cross(f, r), f])
         
-    def visible(self, pos, R, pts):
-        """Point to camera projection via pinhole model, then return if in FOV range."""
+    def visible(self, pos, R, pts, obj_xy_world, tree_radius=0.5):
+        """Point to camera projection via pinhole model, then return if in FOV range.
+        
+            Includes whether an object (tree) is blocking LOS using world coordinates.
+        """
         p_cam = pos + R @ self.offset
-        d = pts - p_cam
-        v = (self.M @ R.T @ d.T).T
+        dist_line = pts - p_cam
+        cam_frame_line = (self.M @ R.T @ dist_line.T).T
         in_frustum = (
-            (v[:, 2] > 0)
-            & (np.abs(v[:, 0]) <= self.tx*v[:, 2])
-            & (np.abs(v[:, 1]) <= self.ty*v[:, 2])
+            (cam_frame_line[:, 2] > 0)
+            & (np.abs(cam_frame_line[:, 0]) <= self.tx*cam_frame_line[:, 2])
+            & (np.abs(cam_frame_line[:, 1]) <= self.ty*cam_frame_line[:, 2])
         )
         
         # angle between line of sight and ground, too close increases error dramatically.
-        dist = np.linalg.norm(d, axis=1)
-        grazing = d[:, 2] / dist
-        return in_frustum & (grazing >= self.min_sin) & (dist <= self.max_range)
+        dist = np.linalg.norm(dist_line, axis=1)
+        grazing = dist_line[:, 2] / dist
+
+        ok = in_frustum & (grazing >= self.min_sin) & (dist <= self.max_range)
+
+        line = dist_line[ok][:, None, :2]
+        to_tree = obj_xy_world[None, :, :2] - p_cam[:2]
+        t = (to_tree * line).sum(-1) / (line * line).sum(-1)
+        closest = line * np.clip(t, 0, 1)[... , None]
+        gap = np.linalg.norm(to_tree - closest, axis=-1)
+        blocked = ((gap < tree_radius) & (t > 0) & (t < 1)).any(axis=1)
+
+        ok[ok] = ~blocked
+        return ok
     
-    def measure(self, pos, R, pts):
+    def measure(self, pos, R, pts):        
         """Ground truth -> observed position. Range-dependent PnP error."""
         p_cam = pos + R @ self.offset
         R_cw = self.M @ R.T  # world -> cam

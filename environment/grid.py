@@ -102,7 +102,12 @@ class Grid:
             for k in range(self.n_envs)
             for x, y in zip(X[k].ravel(), Y[k].ravel())
         ]).reshape(self.n_envs, self.n_rows, self.n_cols)
-
+        offsets = (np.arange(3) + 0.5) * self.cell_size / 3
+        ox, oy = np.meshgrid(offsets, offsets)
+        sub_x = X[..., None] + ox.ravel()
+        sub_y = Y[..., None] + oy.ravel()
+        self.visibility_cell_pts = np.stack([sub_x, sub_y], axis=-1)  # n_envs, n_rows, n_cols, 9, 2
+ 
         ### heightmap variables ###
         self.noiser = PerlinNoise(seed=5)
         self.terrain_amp = np.zeros(self.n_envs, dtype=np.float32)

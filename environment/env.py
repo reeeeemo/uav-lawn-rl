@@ -418,21 +418,27 @@ class DroneEnv(VecEnv):
         ### step through each grid/camera, find visible objects and update certainties
         xyz_t, _, _, R_t = drone_state
         xyz_all, R_all = xyz_t.numpy(), R_t.numpy()
-        seen = np.zeros((self.num_envs, self._grid.n_rows, self._grid.n_cols), dtype=bool)
-        det = np.zeros_like(seen)
+        seen = np.zeros((self.num_envs, self._grid.n_rows, self._grid.n_cols))
+        det = np.zeros_like(seen, dtype=bool)
 
         for j in i:
             xyz, R = xyz_all[j], R_all[j]
 
             self._visible_objs[j] = self._camera.visible(
-                xyz, R, self._grid.obj_xyz[j]
+                xyz, R, self._grid.obj_xyz[j], self._grid.obj_xyz[j]
             )
             est, _ = self._camera.measure(xyz, R, self._grid.obj_xyz[j][self._visible_objs[j]])
             rows, cols, valid = self._grid.get_cur_cell(est[:, 0], est[:, 1], j)
             det[j, rows[valid], cols[valid]] = True
+
+            ### view all 9 subpoints around a center and determine whether area is visible ###
+            sub = self._grid.visibility_cell_pts[j].reshape(-1, 2)
+            z = np.repeat(-self._grid.cell_heights[j].ravel(), 9)
             seen[j] = self._camera.visible(
-                xyz, R, np.column_stack([self._grid._all_centers[j], -self._grid.cell_heights[j].ravel()])
-            ).reshape(self._grid.n_rows, self._grid.n_cols) & self._grid.inside_cells[j]
+                pos=xyz, R=R, 
+                pts=np.column_stack([sub, z]), #np.column_stack([self._grid._all_centers[j], -self._grid.cell_heights[j].ravel()]),
+                obj_xy_world=self._grid.obj_xyz[j]
+            ).reshape(self._grid.n_rows, self._grid.n_cols, 9).mean(-1) * self._grid.inside_cells[j]
 
         rng = np.linalg.norm(np.stack([
             self._grid.cell_cx - xyz_all[:, 0, None, None],
@@ -442,7 +448,10 @@ class DroneEnv(VecEnv):
         R_meas = (1 + 3 * (rng / 28.0) ** 2)
 
         before = self._grid.confidence
-        self._grid.update_certainties(np.nonzero(seen), det[seen].astype(np.float32), noise=R_meas[seen])
+        self._grid.update_certainties(
+            np.nonzero(seen), 
+            det[seen > 0].astype(np.float32), 
+            noise=R_meas[seen > 0] / seen[seen > 0])  # division by amount of cell that is seen
         self._info_gain[i] = (self._grid.confidence - before)[i].sum(axis=(1, 2))
         crossed = (before <= 0.95) & (self._grid.confidence > 0.95) & self._grid.inside_cells
         self._cells_done[i] = crossed[i].sum(axis=(1, 2))
