@@ -62,7 +62,9 @@ class Camera:
         ok = in_frustum & (grazing >= self.min_sin) & (dist <= self.max_range)
 
         line = dist_line[ok][:, None, :2]
-        to_tree = obj_xy_world[None, :, :2] - p_cam[:2]
+        tree_xy  = obj_xy_world[:, :2]
+        near = np.linalg.norm(tree_xy - p_cam[:2], axis=1) <= self.max_range
+        to_tree = tree_xy[near][None] - p_cam[:2]
         t = (to_tree * line).sum(-1) / (line * line).sum(-1)
         closest = line * np.clip(t, 0, 1)[... , None]
         gap = np.linalg.norm(to_tree - closest, axis=-1)
