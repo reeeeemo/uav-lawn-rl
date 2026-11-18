@@ -246,7 +246,7 @@ class DroneEnv(VecEnv):
         floor = self._grid.height(x, y, self._grid.cell_size, i)
         self.wrapper.xyz[i, 2] = -torch.as_tensor(floor + 0.3, dtype=torch.float32)
         
-        self._k_obstacles[i] = 0.0  # clear instead of 1.0
+        self._k_obstacles[i] = 0.0
 
         self._update_detections_grid(drone_state, i)
         self._compute_observations(np.zeros((self.num_envs, 4), dtype=np.float32), drone_state, i)
@@ -366,17 +366,16 @@ class DroneEnv(VecEnv):
 
         self._obs[i, ELEV] = get_cur_elevation()
 
-        ### TODO: CHANGE THIS SNIPPET IF THIS CODE WORKS ###
         ### mimic rotating 2D lidar for obstacles using exact sectors ###
-        # follows https://arxiv.org/pdf/2307.14313 normalization schema in 3.2 for all ranges #
+        # 0 to 1 normalization scheme
         def get_lidar_scan():
             ranges = self._lidar.measure(self._grid.obj_xyz[i], xyz, yaw)
             self._lidar_ranges[i] = ranges
 
             #h = self._lidar.range_radius / 2
+            #return (ranges - h) / h
             R = self._lidar.range_radius
             return np.clip((R - ranges) / (R - self._drone_radius), 0.0, 1.0)
-            #return (ranges - h) / h
 
         self._k_obstacles[i] = get_lidar_scan()
 
