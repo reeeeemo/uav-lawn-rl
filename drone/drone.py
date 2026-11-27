@@ -27,7 +27,7 @@ class Drone():
         self.num_envs = num_envs
         self.dt = 0.02  # 50 Hz deltatime
         self.f_max = 10  # max force on each motor allocated
-        self.max_rads = 6  # to scale body rates on
+        self.max_rads = 6 #6  # to scale body rates on
         self.kappa = 0.015  # yaw torque per N of motor
         self.L = 0.25  # arm length
         self.T_m = 0.03  # motor lag
@@ -86,8 +86,8 @@ class Drone():
         self.prev_ang_vel = self.ang_vel.clone()
 
         # translate dynamics to 4 motor thrusts with a mixer capped at f_max
-        cmd = torch.cat([T.unsqueeze(1), tau], dim=1)
-        thrust_cmd = torch.clamp(cmd @ self.M_inv.T, 0, self.f_max)
+        #cmd = torch.cat([T.unsqueeze(1), tau], dim=1)
+        thrust_cmd = self._mix(T, tau) #torch.clamp(cmd @ self.M_inv.T, 0, self.f_max)
         # exact w/alpha rather than approximating the step time
         self.thrusts += self.alpha * (thrust_cmd - self.thrusts)
         cmd = self.thrusts @ self.M.T
@@ -155,6 +155,24 @@ class Drone():
         R[:, 1, 0], R[:, 1, 1] = s, c
         R[:, 2, 2] = 1.0
         self.R[i] = R
+        
+    def _mix(self, T, tau):
+        """Motor mixing that desaturates thrust (yaw first, roll/pitch last)."""
+        zeros = torch.zeros_like(T)
+        base = torch.stack([T, tau[:, 0], tau[:, 1], zeros], 1) @ self.M_inv.T
+        yaw = torch.stack([zeros, zeros, zeros, tau[:, 2]], 1) @ self.M_inv.T
+        
+        # slide all 4 motors up/down so they fit in [0, fmax]
+        lo = base.min(1, keepdim=True).values
+        hi = base.max(1, keepdim=True).values
+        base = base + torch.clamp(-lo, min=0) - torch.clamp(hi - self.f_max, min=0)
+        base = base.clamp(0, self.f_max)
+        
+        # add as much yaw as still fits
+        up = torch.where(yaw > 0, (self.f_max - base) / yaw, torch.inf)
+        down = torch.where(yaw < 0, -base / yaw, torch.inf)
+        k = torch.cat([up, down], 1).min(1, keepdim=True).values.clamp(0, 1)
+        return base + k * yaw
 
     def _orthonormalize(self, R):
         """Gram-Schmidt on a rotation matrix to ensure axes are orthogonal."""
