@@ -4,3 +4,5 @@ numpy>=1.26.4,<2
 stable-baselines3
 gymnasium
 matplotlib
+opencv-python
+tensorboard

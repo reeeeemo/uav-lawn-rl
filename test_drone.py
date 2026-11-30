@@ -1,5 +1,4 @@
 from stable_baselines3.ppo import PPO
-from stable_baselines3.common.vec_env import VecNormalize
 import numpy as np
 import argparse
 from pathlib import Path
@@ -13,7 +12,7 @@ from utils.normalize import SelectiveVecNormalize
 
 import matplotlib.pyplot as plt
 
-N_TIMES = 5
+N_SEEDS = 5
 
 def get_args():
     parser = argparse.ArgumentParser()
@@ -84,19 +83,19 @@ def main():
     w_path = Path(__file__).resolve().parent / args.w
     wn_path = Path(__file__).resolve().parent / args.wn
 
-    for n in range(N_TIMES):
+    for n in range(N_SEEDS):
         save_path = w_path.with_suffix("") / str(uuid.uuid4())
         save_path.mkdir(parents=True, exist_ok=True)
 
         ### run inference using loaded env, model and gather stats ###
         init_poly = np.array([[0,0],[58,8],[52,42],[6,34]], dtype=np.float32)
-        env = VecNormalize.load(
+        env = SelectiveVecNormalize.load(
             wn_path, 
             DroneEnv(
                 init_polygon=init_poly, 
                 num_envs=1, 
-                init_objs=90,
-                max_objs_target=90
+                init_objs=125,
+                max_objs_target=125
             )
         )
         env.training = False

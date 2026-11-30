@@ -17,7 +17,7 @@ class Drone():
     """
     def __init__(self, num_envs: int = 1):
         ### drone internal variables ###
-        self.mass = 2.0
+        self.mass = torch.full((num_envs,), 2.0, dtype=torch.float32)
         self.J = torch.diag(torch.tensor([0.0217, 0.0217, 0.04], dtype=torch.float32))  # moments of inertia
         self.J_inv = torch.inverse(self.J)
         self.gravity = torch.tensor([0, 0, 9.81], dtype=torch.float32)
@@ -32,7 +32,7 @@ class Drone():
         self.L = 0.25  # arm length
         self.T_m = 0.03  # motor lag
         self.alpha = 1 - math.exp(-self.dt / self.T_m)  # per-step gain for first-order lag
-        self.c = torch.tensor([0.1, 0.1, 0.2], dtype=torch.float32)  # air resistance
+        self.c = torch.tensor([0.1, 0.1, 0.2], dtype=torch.float32).unsqueeze(0).repeat(num_envs, 1)  # air resistance
         self.kp = 0.15
         self.ki = 0.01
         self.kd = 0.003
@@ -100,7 +100,7 @@ class Drone():
         F_body[:, 2] = -T
         v_body = torch.einsum('nji,nj->ni', self.R, self.lin_vel)
         F_body -= self.c * v_body
-        lin_accel = torch.einsum('nij,nj->ni', self.R, F_body) / self.mass + self.gravity
+        lin_accel = torch.einsum('nij,nj->ni', self.R, F_body) / self.mass[:, None] + self.gravity
 
         # dynamics integration equations
         self.lin_vel += lin_accel * self.dt
@@ -133,12 +133,15 @@ class Drone():
         self.xyz[i] = spawnpoint.clone()
         self.lin_vel[i] = torch.zeros_like(self.lin_vel[i])
         self.ang_vel[i] = torch.zeros_like(self.ang_vel[i])
-        self.thrusts[i] = torch.full((len(i), 4), self.mass * self.gravity[2].item() / 4)
         self.prev_ang_vel[i] = torch.zeros_like(self.prev_ang_vel[i])
         self.rate_int[i] = torch.zeros_like(self.rate_int[i])
 
         if randomize:
             self._randomize(i)
+        
+        hover = self.mass[i].unsqueeze(1) * self.gravity[2] / 4
+        self.thrusts[i] = hover.expand(-1, 4)
+
         return self.xyz, self.lin_vel, self.ang_vel, self.R
 
     def _randomize(self, i: list[int] = None):
@@ -146,8 +149,10 @@ class Drone():
         if i is None:
             i = torch.arange(0, self.num_envs)
         n = len(i)
+        ### randomize drone init pos in a -5 -> 5 m radius ###
         self.xyz[i, :2] = self.xyz[i, :2] + torch.empty(n, 2).uniform_(-5.0, 5.0)
         
+        ### randomize drone init rotation ###
         psi = torch.empty(n).uniform_(0.0, 2 * torch.pi)
         c, s = torch.cos(psi), torch.sin(psi)
         R = torch.zeros(n, 3, 3, dtype=torch.float32)
@@ -155,6 +160,14 @@ class Drone():
         R[:, 1, 0], R[:, 1, 1] = s, c
         R[:, 2, 2] = 1.0
         self.R[i] = R
+        
+        ### randomize drone intrinsic values ###
+        # temp vars for now
+        rand_percentage = 0.1
+        rand_mass = 2.0
+        rand_c = torch.tensor([0.1, 0.1, 0.2], dtype=torch.float32)
+        self.mass[i] = rand_mass * torch.empty(n).uniform_(1 - rand_percentage, 1 + rand_percentage)
+        self.c[i] = rand_c * torch.empty(n, 3).uniform_(1 - rand_percentage, 1 + rand_percentage)
         
     def _mix(self, T, tau):
         """Motor mixing that desaturates thrust (yaw first, roll/pitch last)."""
