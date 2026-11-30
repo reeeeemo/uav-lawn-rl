@@ -39,7 +39,7 @@ jobs:
           cp FUNCTIONAL_SPEC.html _site/index.html
           cp FUNCTIONAL_SPEC.html _site/FUNCTIONAL_SPEC.html
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           # Publish only the functional spec, at both the site root and its filename.
           path: './_site'
