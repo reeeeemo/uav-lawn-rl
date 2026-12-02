@@ -11,7 +11,7 @@ from environment.env import OBSTACLES
 
 from utils.normalize import SelectiveVecNormalize
 
-TOTAL_TIMESTEPS = int(4e7)
+TOTAL_TIMESTEPS = int(6e7)
 
 
 def get_args():

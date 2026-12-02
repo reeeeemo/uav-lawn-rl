@@ -17,7 +17,9 @@ class Drone():
     """
     def __init__(self, num_envs: int = 1):
         ### drone internal variables ###
-        self.mass = torch.full((num_envs,), 2.0, dtype=torch.float32)
+        self.init_mass = 2.0
+        self.init_c = torch.tensor([0.1, 0.1, 0.2], dtype=torch.float32)
+        self.mass = torch.full((num_envs,), self.init_mass, dtype=torch.float32)
         self.J = torch.diag(torch.tensor([0.0217, 0.0217, 0.04], dtype=torch.float32))  # moments of inertia
         self.J_inv = torch.inverse(self.J)
         self.gravity = torch.tensor([0, 0, 9.81], dtype=torch.float32)
@@ -32,7 +34,7 @@ class Drone():
         self.L = 0.25  # arm length
         self.T_m = 0.03  # motor lag
         self.alpha = 1 - math.exp(-self.dt / self.T_m)  # per-step gain for first-order lag
-        self.c = torch.tensor([0.1, 0.1, 0.2], dtype=torch.float32).unsqueeze(0).repeat(num_envs, 1)  # air resistance
+        self.c = self.init_c.clone().unsqueeze(0).repeat(num_envs, 1)  # air resistance
         self.kp = 0.15
         self.ki = 0.01
         self.kd = 0.003
@@ -114,11 +116,14 @@ class Drone():
 
         return self.xyz, self.lin_vel, self.ang_vel, self.R
 
-    def reset(self, i: list[int] = None, randomize: bool = False, spawnpoint: torch.tensor = None):
+    def reset(self, i: list[int] = None, randomize: bool = False, domain_rand: bool = False, spawnpoint: torch.tensor = None):
         """Reset drone current state, set motors to hover.
         
         Args:
             i : list of indices of environments to reset
+            randomize : whether to randomize environment
+            domain_rand : whether to perform domain randomization on drone intrinsics
+            spawnpoint : batched XYZ of where each drone shall spawn
         Returns:
             Initial drone state (xyz, velocities, rotation matrix)
         """
@@ -137,14 +142,24 @@ class Drone():
         self.rate_int[i] = torch.zeros_like(self.rate_int[i])
 
         if randomize:
-            self._randomize(i)
+            self._randomize_state(i)
+        if domain_rand:
+            self._randomize_intrinsics(i)
         
         hover = self.mass[i].unsqueeze(1) * self.gravity[2] / 4
         self.thrusts[i] = hover.expand(-1, 4)
 
         return self.xyz, self.lin_vel, self.ang_vel, self.R
 
-    def _randomize(self, i: list[int] = None):
+    def _randomize_intrinsics(self, i: list[int] = None, rand_percentage: float = 0.3):
+        """Randomize drone intrinsic values."""
+        if i is None:
+            i = torch.arange(0, self.num_envs)
+        n = len(i)
+        self.mass[i] = self.init_mass * torch.empty(n).uniform_(1 - rand_percentage, 1 + rand_percentage)
+        self.c[i] = self.init_c * torch.empty(n, 3).uniform_(1 - rand_percentage, 1 + rand_percentage)
+
+    def _randomize_state(self, i: list[int] = None):
         """Randomizes drone state variables"""
         if i is None:
             i = torch.arange(0, self.num_envs)
@@ -160,14 +175,6 @@ class Drone():
         R[:, 1, 0], R[:, 1, 1] = s, c
         R[:, 2, 2] = 1.0
         self.R[i] = R
-        
-        ### randomize drone intrinsic values ###
-        # temp vars for now
-        rand_percentage = 0.1
-        rand_mass = 2.0
-        rand_c = torch.tensor([0.1, 0.1, 0.2], dtype=torch.float32)
-        self.mass[i] = rand_mass * torch.empty(n).uniform_(1 - rand_percentage, 1 + rand_percentage)
-        self.c[i] = rand_c * torch.empty(n, 3).uniform_(1 - rand_percentage, 1 + rand_percentage)
         
     def _mix(self, T, tau):
         """Motor mixing that desaturates thrust (yaw first, roll/pitch last)."""

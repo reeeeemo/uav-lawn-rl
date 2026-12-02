@@ -158,6 +158,7 @@ class DroneEnv(VecEnv):
         self._info_gain = np.zeros(self.num_envs, dtype=np.float32)
         self._cells_done = np.zeros(self.num_envs, dtype=int)
         self._visible_objs = np.zeros((self.num_envs, self.max_objs), dtype=bool)
+        self._domain_rand = False
 
         # setup grid environment
         if init_polygon.ndim == 2:
@@ -233,7 +234,7 @@ class DroneEnv(VecEnv):
         spawn = torch.zeros((len(i), 3), dtype=torch.float32)
         spawn[:, 0] = torch.as_tensor(self._grid.xmins[i])
         spawn[:, 1] = torch.as_tensor(self._grid.ymins[i])
-        drone_state = self.wrapper.reset(i, randomize=True, spawnpoint=spawn)
+        drone_state = self.wrapper.reset(i, randomize=True, domain_rand=self._domain_rand, spawnpoint=spawn)
         self._cur_cell[i] = self.wrapper.xyz[i, :2].numpy()
 
         self._prev_action[i] = 0
@@ -466,6 +467,9 @@ class DroneEnv(VecEnv):
         if success_rate >= 0.50:
             self._grid.obj_cap = min(self._grid.obj_cap + 15, self.max_objs)
             self.ep_success.clear()
+        
+        if self._grid.obj_cap == self.max_objs:
+            self._domain_rand = True
     
     def step_async(self, actions):
         self._async_actions = actions
