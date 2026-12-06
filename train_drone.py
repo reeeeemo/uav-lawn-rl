@@ -45,7 +45,7 @@ def main():
         init_polygon=np.array([[0,0],[58,8],[52,42],[6,34]], dtype=np.float32), 
         num_envs=args.envs,
         init_objs=15,
-        max_objs_target=125
+        max_objs_target=120
     )
     if args.wn:
         env = SelectiveVecNormalize.load(args.wn, _env)

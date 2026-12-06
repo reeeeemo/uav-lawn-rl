@@ -105,7 +105,7 @@ class DroneEnv(VecEnv):
         reward discount for PPO
     """
     def __init__(self, init_polygon: np.ndarray, num_envs: int = 10, init_objs: int = 0, max_objs_target: int = 66, max_memory_space: int = 500):
-        self.wrapper = Drone(num_envs)
+        self._wrapper = Drone(num_envs)
 
         ### PPO OBS / ACTION VARS ###
         self.obs_size = 23 + 48 # 71
@@ -170,7 +170,7 @@ class DroneEnv(VecEnv):
         self._d_floor = np.zeros((self.num_envs,), dtype=np.float32)
 
         self.rangefinder_fov = 59
-        self.sim_dt = self.wrapper.dt
+        self.sim_dt = self._wrapper.dt
         self.gamma = 0.999
 
         self.reset()
@@ -184,7 +184,7 @@ class DroneEnv(VecEnv):
             observation, reward, done, env information
         """
         # xyz, lin_vel, ang_vel, R
-        drone_state = self.wrapper.step(torch.as_tensor(action))
+        drone_state = self._wrapper.step(torch.as_tensor(action))
 
         self._update_detections_grid(drone_state)
         self._compute_observations(action, drone_state)
@@ -201,7 +201,7 @@ class DroneEnv(VecEnv):
             # terminal observations -- first 2 are for PPO algo to use.
             info[k]["terminal_observation"] = self._obs[k].copy()
             info[k]["terminal_global_observation"] = self._drone_pos[k].copy()
-            info[k]["terminal_global_rpy"] = self.wrapper.rpy_euler[k].numpy().copy()
+            info[k]["terminal_global_rpy"] = self._wrapper.rpy_euler[k].numpy().copy()
             info[k]["terminal_conf_mean"] = self._grid.confidence[k][self._grid.inside_cells[k]].mean()
             info[k]["TimeLimit.truncated"] = self._done_reason[k] == "TimeLimit.truncated"
             info[k]["termination_reason"] = self._done_reason[k]
@@ -234,8 +234,8 @@ class DroneEnv(VecEnv):
         spawn = torch.zeros((len(i), 3), dtype=torch.float32)
         spawn[:, 0] = torch.as_tensor(self._grid.xmins[i])
         spawn[:, 1] = torch.as_tensor(self._grid.ymins[i])
-        drone_state = self.wrapper.reset(i, randomize=True, domain_rand=self._domain_rand, spawnpoint=spawn)
-        self._cur_cell[i] = self.wrapper.xyz[i, :2].numpy()
+        drone_state = self._wrapper.reset(i, randomize=True, domain_rand=self._domain_rand, spawnpoint=spawn)
+        self._cur_cell[i] = self._wrapper.xyz[i, :2].numpy()
 
         self._prev_action[i] = 0
         self._done[i] = np.zeros_like(self._done[i])
@@ -243,9 +243,9 @@ class DroneEnv(VecEnv):
             self._rewards[k] = []
 
         # manually set height of drone to whatever current height is of spawnpoint.
-        x, y = self.wrapper.xyz[i, 0].numpy(), self.wrapper.xyz[i, 1].numpy()
+        x, y = self._wrapper.xyz[i, 0].numpy(), self._wrapper.xyz[i, 1].numpy()
         floor = self._grid.height(x, y, self._grid.cell_size, i)
-        self.wrapper.xyz[i, 2] = -torch.as_tensor(floor + 0.3, dtype=torch.float32)
+        self._wrapper.xyz[i, 2] = -torch.as_tensor(floor + 0.4, dtype=torch.float32)
         
         self._k_obstacles[i] = 0.0
 
@@ -264,6 +264,8 @@ class DroneEnv(VecEnv):
             self._done_reason[k] = "TimeLimit.truncated"
 
         # crashed: AGL < 0.1m or above 30m AGL ceiling or obstacle within drone radius
+        R = self._obs[:, ROT].reshape(self.num_envs, 3, 3)
+        
         crashed = (self._obs[:, ELEV.start] < 0.1) | (self._obs[:, ELEV.start+1] < 0.0)
         tree_crashed = self._lidar_ranges[:].min(axis=1) <= self._drone_radius
 
@@ -310,7 +312,7 @@ class DroneEnv(VecEnv):
         # get distance towards obstacle
         rel = self._grid.obj_xyz[:, :, :2] - self._drone_pos[:, None, :2]
         d = np.linalg.norm(rel, axis=-1)
-        vel = self.wrapper.lin_vel[:, :2].numpy()
+        vel = self._wrapper.lin_vel[:, :2].numpy()
         
         # find closing distance and if its less than 1 second until impact, give a negative rew
         closing = np.einsum('nj,nkj->nk', vel, rel / np.maximum(d, 1e-6)[..., None])
@@ -363,7 +365,13 @@ class DroneEnv(VecEnv):
             radius = np.maximum(0, -xyz[:, 2]) * np.tan(np.radians(self.rangefinder_fov / 2))
             self._d_floor[i] = self._grid.height(xyz[:, 0], xyz[:, 1], radius, i)
             agl = np.maximum(0, -xyz[:, 2] - self._d_floor[i])
-            return np.stack([agl, 30.0 - agl], axis=1)
+            
+            # get lowest elevation -- either point of arm at an angle or lander gear
+            R = R_np.reshape(len(i), 3, 3)
+            arm_drop = self._wrapper.L * np.sqrt(R[:, 2, 0]**2 + R[:, 2, 1]**2)
+            lander_drop = self._wrapper.lander_length * np.maximum(R[:, 2, 2], 0.0)
+            lowest_clearance = agl - np.maximum(arm_drop, lander_drop)
+            return np.stack([lowest_clearance, 30.0 - agl], axis=1)
 
         self._obs[i, ELEV] = get_cur_elevation()
 
@@ -509,7 +517,7 @@ class DroneEnv(VecEnv):
 
     @property
     def drone_rpy(self):
-        return self.wrapper.rpy_euler.numpy().copy()
+        return self._wrapper.rpy_euler.numpy().copy()
     
 if __name__ == "__main__":
     env = DroneEnv(

@@ -32,6 +32,7 @@ class Drone():
         self.max_rads = 6 #6  # to scale body rates on
         self.kappa = 0.015  # yaw torque per N of motor
         self.L = 0.25  # arm length
+        self.lander_length = 0.227
         self.T_m = 0.03  # motor lag
         self.alpha = 1 - math.exp(-self.dt / self.T_m)  # per-step gain for first-order lag
         self.c = self.init_c.clone().unsqueeze(0).repeat(num_envs, 1)  # air resistance

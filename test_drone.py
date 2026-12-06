@@ -94,8 +94,8 @@ def main():
             DroneEnv(
                 init_polygon=init_poly, 
                 num_envs=1, 
-                init_objs=125,
-                max_objs_target=125
+                init_objs=45,
+                max_objs_target=120
             )
         )
         env.training = False
