@@ -3,7 +3,7 @@
 **Workload:** Forestry management survey<br>
 **Capabilities:** Area surveying · Coverage mapping · Obstacle avoidance · Terrain-aware flight · Quadrotor control
 
-> This repo is still a WIP, and as such code may not be final. For a visual overview of the simulator, its design decisions, results and capability approach see the [Quadrotor Capabilities overview](https://reeeeemo.github.io/uav-lawn-rl/docs/FUNCTIONAL_SPEC.html).
+> This repo is still a WIP, and as such code may not be final. For a visual overview of the simulator, its design decisions, results and capability approach see the [Quadrotor Capabilities overview](https://reeeeemo.github.io/uav-lawn-rl/FUNCTIONAL_SPEC.html).
 
 The pipeline for surveying a plot of land can involve substantial training, hiring time, and expenses for manual or FPV flights with a drone. This can also introduce the risk of estimates that miss key data points or damaged equipment under unknown environmental conditions. Repeating this work across new boundaries requires further planning and pilot time, while a cell-by-cell record of what was checked would make the survey easier to assess and repeat.
 
