@@ -10,14 +10,14 @@ The Holybro-style model is the current example. Matching the simulator to the cu
 
 ## Current implementation snapshot
 
-These values describe the source as checked on 2026-11-30; individual checkpoints may have been trained from earlier configurations.
+These values describe the source as checked on 2026-12-07; individual checkpoints may have been trained from earlier configurations.
 
 ### Environment and observations
 
 - The training field is a single fixed quadrilateral. The policy receives target offsets and state/sensor values, not the field polygon itself.
 - The field is represented by a 3 m grid. Batched environments share a rectangular grid shape; cells outside each polygon are masked by `inside_cells`.
 - The grid randomizes terrain amplitude from 0 to 5 and spatial frequency from 1/40 to 1/10 on reset.
-- Each episode samples between zero and the current obstacle cap. The training script currently starts at 15 and targets a maximum of 125. Recent completion above 50% advances the cap by 15, up to 125.
+- Each episode samples between zero and the current obstacle cap. The training script currently starts at 15 and targets a maximum of 120. Recent completion above 50% advances the cap by 15, up to 120.
 - Observation size is 71: target offset (2), elevation/ceiling (2), rotation matrix (9), body-frame linear velocity (3), angular velocity (3), previous action (4), and 48 LiDAR proximity sectors.
 - LiDAR encodes clear space as 0 and proximity to the crash radius as 1. LiDAR observations are excluded from `VecNormalize` statistics.
 - Actions are four continuous values in [-1, 1]: collective thrust and roll, pitch, and yaw body-rate commands. The body-rate commands are scaled by 6 rad/s.
@@ -26,23 +26,23 @@ These values describe the source as checked on 2026-11-30; individual checkpoint
 
 ### PPO training configuration
 
-The current training entry point uses Stable-Baselines3 PPO with separate 256-by-256 policy and value MLPs, ReLU activations, 100 environments by default, and CPU inference/training. The recorded settings are: 40M timesteps per `learn()` call, gamma 0.999, GAE lambda 0.95, 2,048 rollout steps per environment, batch size 512, 10 epochs, learning rate 1e-4, clip range 0.2, value coefficient 0.5, entropy coefficient 0.006, and max gradient norm 0.5. Loading a checkpoint uses `reset_num_timesteps=False`, so the current 40M call continues for 40M additional timesteps.
+The current training entry point uses Stable-Baselines3 PPO with separate 256-by-256 policy and value MLPs, ReLU activations, 100 environments by default, and CPU inference/training. The recorded settings are: 60M timesteps per `learn()` call, gamma 0.999, GAE lambda 0.95, 2,048 rollout steps per environment, batch size 512, 10 epochs, learning rate 1e-4, clip range 0.2, value coefficient 0.5, entropy coefficient 0.006, and max gradient norm 0.5. Loading a checkpoint uses `reset_num_timesteps=False`, so a 60M call continues training for 60M additional timesteps.
 
 ### Dynamics and randomization
 
 Nominal parameters include mass 2.0 kg, body drag coefficients `[0.1, 0.1, 0.2]`, 10 N maximum thrust per motor, 0.25 m arm length, 0.03 s motor time constant, and 6 rad/s rate scale. The model uses a rate PID controller, first-order motor lag, and a desaturating mixer. Hover thrust is reset using the sampled mass.
 
-At each randomized environment reset, the current code samples:
+After the obstacle curriculum reaches its maximum cap, the current code enables domain randomization. At each subsequent randomized environment reset, it samples:
 
-- Mass independently per environment from 1.8 to 2.2 kg (±10% around 2.0 kg).
-- Each drag coefficient independently by ±10% around its nominal component: x/y 0.09–0.11 and z 0.18–0.22.
+- Mass independently per environment from 1.4 to 2.6 kg (±30% around 2.0 kg).
+- Each drag coefficient independently by ±30% around its nominal component: x/y 0.07–0.13 and z 0.14–0.26.
 - Initial XY offset and yaw, as part of the existing reset randomization.
 
 The sampled mass and drag are held for that episode. Inertia, motor time constant, mixer coefficient kappa, arm length, and motor maximum are not randomized. Kappa randomization was deferred because it would require changing the shared mixer; yaw behavior looked acceptable in the current simulator. Motor lag and inertia were also left fixed because their effects were uncertain and the priority was to test modest mass/drag variation first.
 
 The reason for starting with mass and drag was to test robustness to plausible model error without randomizing every parameter. The working hypothesis was that a policy trained across slightly different inertial responses might choose more conservative motion, even if it became slower. This is a hypothesis, not a guaranteed effect. Generic observation noise was not added; state estimates are treated as simulator truth for now, with sensor-specific uncertainty left for later work.
 
-The domain-randomization motivation came from the developer's reading on randomized robot dynamics, including reports that robustness may increase while speed or aggressiveness decreases. No exact paper parameter set was copied; the ±10% ranges were selected as a modest first test around the known example model.
+The domain-randomization motivation came from the developer's reading on randomized robot dynamics, including reports that robustness may increase while speed or aggressiveness decreases. No exact paper parameter set was copied. The current implementation uses ±30% after curriculum completion; earlier experiments also tested smaller ranges.
 
 ## Design decisions and experiments
 
@@ -114,11 +114,28 @@ Gradient archives are available only through about 35M steps. Across those snaps
 
 The TensorBoard `train/std` value is a training-policy statistic. `test_drone.py` calls `model.predict(..., deterministic=True)`, so that evaluation uses the policy mean and does not inject sampled action noise. The evaluation rollouts vary because the environment resets with different seeds and obstacle layouts.
 
-### Evaluation checkpoint attribution to verify
+### Evaluation records
 
-A 25-rollout result was reported as 12 complete, 9 tree crashes, 1 ground crash, and 3 timeouts. The rollout `.npz` directories currently found are under the 40.14M checkpoint's output folder. The 80.28M checkpoint is a separate archive, and no evaluation folders were found beside it. Since `test_drone.py` saves outputs beside the supplied weight archive, confirm which `--w` file produced the 25-rollout result before assigning it to the 80M policy.
+A historical 25-rollout result was reported as 12 complete, 9 tree crashes, 1 ground crash, and 3 timeouts. Those rollout archives were found under an older checkpoint output folder; they should not be attributed to the newer clearance-threshold run.
 
-The evaluation script uses one fixed quadrilateral, an obstacle cap of 125, five environment seeds (`--seed` through `--seed + 4`), and `deterministic=True`. `--rollouts 5` therefore produces 25 episodes. The script writes each episode's trajectory, attitude, confidence map, obstacles, and LiDAR readings to `.npz`, and creates visualizations.
+The current `test_drone.py` configuration uses a fixed quadrilateral, five environment seeds, and deterministic policy actions. Its default is one rollout per seed (five episodes total); `--rollouts 5` requests 25. It constructs the evaluation environment with `init_objs=45` and `max_objs_target=120`. The rollout script does not call the training curriculum callback, so these evaluations stay at the initial 45-object cap. Each `.npz` stores state trajectories, attitudes, confidence, obstacles, and LiDAR values; termination reasons are printed to the console rather than saved in the archive.
+
+The latest five saved deterministic trajectories are under `saved/modified_ground_wawa/`. Their centroid Z traces rise from the low spawn to roughly 3–6 m above the NED origin and do not show the repeated near-ground flight seen in earlier tests. This visual observation is not a 120-object evaluation and does not by itself measure the clearance of every airframe part.
+
+### Staged ground-clearance threshold run: `modified_ground_wawa`
+
+The newest training change replaces a fixed 0.1 m crash threshold with a takeoff grace period followed by a higher minimum body-clearance threshold. `environment/env.py` uses 0.1 m for the first 100 episode steps, then 0.5 m from step 101 onward. At the simulator's 0.02 s timestep, the grace period is 2 seconds. The compared observation is the calculated lowest clearance after accounting for terrain-relative AGL and the attitude-dependent arm/landing-gear drop; this is a termination boundary, not a commanded constant flight altitude.
+
+The reason for the change was to let the drone lift off from its low spawn without immediately failing, then require more clearance for the rest of an under-canopy survey. The priority here is a safer flight margin over maximum speed. The 0.5 m value is a simulator test constraint, not a claim about a real aircraft's exact safe clearance.
+
+This run was trained from scratch to 60M steps with an obstacle cap of 120. The saved TensorBoard log first records cap 120 at 27.24M steps; domain randomization is enabled at the maximum cap, so the latter part of the run uses the current ±30% mass and drag ranges. These are logged training rollout-window means, not held-out evaluation statistics:
+
+| Training window | Completion | Tree crashes | Ground crashes | Timeouts | Mean policy std | Obstacle cap |
+|---|---:|---:|---:|---:|---:|---:|
+| 40–50M | 55.8% | 32.5% | 7.9% | 3.8% | 0.688 | 120 |
+| 50–60M | 52.8% | 35.1% | 10.6% | 1.4% | 0.656 | 120 |
+
+The final logged point is at 60.0064M steps. Across the latest training window, ground crashes remain much lower than in the early clearance experiments, while tree crashes remain the largest failure category. In the five saved deterministic rollout traces, the drone appears to climb and stay above its earlier near-ground band. The run therefore supports the intended clearance improvement, but does not establish low overall failure rates or solve tree collisions.
 
 ### Saved-policy notes
 
@@ -126,12 +143,12 @@ The developer identified `desaturated_wawa` as the prior fixed-polygon best-poli
 
 ## Current decisions and remaining work
 
-1. Verify the final 80.28M checkpoint on the intended evaluation set and record its checkpoint path and termination counts.
-2. Continue to investigate tree-crash trajectories, especially the developer's momentum/turning hypothesis. Do not infer that LiDAR failed to warn the policy from the aggregate crash count alone.
-3. Add action latency and sensor update timing once the ROS 2 and sensor rates are known.
-4. Increase terrain variation toward moderately hilly ground; consider a Perlin-based canopy map for tree leaves.
-5. Test whether field-polygon variety changes evaluation outcomes before adding it back to training.
-6. Integrate the simulator and policy with the ROS 2/Gazebo visualization and sensor pipeline.
+1. Continue integration testing of the trained policy in the ROS 2/Gazebo pipeline and verify observations, commands, and failure behavior there.
+2. Keep the staged body-clearance boundary and assess it in the intended setup; the objective for the forest-canopy task is a safe flight margin before optimizing speed.
+3. After the integration checks, use crash trajectories to investigate the remaining tree-collision rate, including the developer's momentum/turning hypothesis. Do not infer from aggregate crash counts alone that the LiDAR failed to warn the policy.
+4. Add action latency and sensor update timing when the ROS 2 and sensor rates are settled.
+5. Increase terrain variation toward moderately hilly ground and consider a Perlin-based canopy map for tree leaves.
+6. Test whether field-polygon variety changes evaluation outcomes before adding it back to training.
 7. Add and evaluate the vision model, geotag detections, and produce the survey output.
 8. Calibrate the dynamics for the custom drone after its hardware specifications are measured.
 

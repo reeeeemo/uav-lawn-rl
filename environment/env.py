@@ -266,7 +266,9 @@ class DroneEnv(VecEnv):
         # crashed: AGL < 0.1m or above 30m AGL ceiling or obstacle within drone radius
         R = self._obs[:, ROT].reshape(self.num_envs, 3, 3)
         
-        crashed = (self._obs[:, ELEV.start] < 0.1) | (self._obs[:, ELEV.start+1] < 0.0)
+        crashout_val = np.where(ep_lens < 100, 0.1, 0.5)
+        
+        crashed = (self._obs[:, ELEV.start] < crashout_val) | (self._obs[:, ELEV.start+1] < 0.0)
         tree_crashed = self._lidar_ranges[:].min(axis=1) <= self._drone_radius
 
         crashed |= tree_crashed
