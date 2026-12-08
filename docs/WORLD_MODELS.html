@@ -163,44 +163,6 @@ code { padding: 1px 4px; background: var(--soft); border-radius: 2px; font: .88e
 }
 </style></head>
 <body><div class="wrap">
-<header class="hero"><div class="eyebrow"><a href="FUNCTIONAL_SPEC.html">Quadrotor Capabilities</a> / Research direction</div><h1>WORLD MODELS</h1><p>Learning predictive representations of quadrotor state, dynamics, and environmental change.</p></header>
-<div class="layout"><nav class="toc"><b>On this page</b><a href="#question">Research question</a><a href="#model">Model concept</a><a href="#data">Simulation data</a><a href="#evaluation">Evaluation</a><a href="#limits">Scope and limitations</a></nav><main>
+<header class="hero"><div class="eyebrow"><a href="FUNCTIONAL_SPEC.html">Quadrotor Capabilities</a></p></header>
 <p class="small"><a href="FUNCTIONAL_SPEC.html">Back to the project overview</a></p>
-<section class="card" id="question"><h2>1. Research Question</h2>
-<p class="lead">Can a learned model predict how a quadrotor and its observations will change under candidate control actions, and can those predictions help a controller choose actions over multiple time steps?</p>
-<p>This direction studies a predictive model specialized to quadrotor behavior. The aim is to examine what it learns about vehicle dynamics and environmental interaction, and whether those predictions can support action selection. Improved performance or generalization is a hypothesis to test, not an assumed result.</p>
-</section>
-<section class="card" id="model"><h2>2. Model Concept</h2>
-<p>A world model can learn from sequences that pair a state or observation with the action taken and the resulting next state or observation. Conditioned on the recent history and a candidate action, it predicts possible future states. A controller could compare candidate action sequences using those predicted outcomes, then send a control command to the simulated quadrotor.</p>
-<div class="svgbox"><svg viewBox="0 0 900 210" role="img" aria-label="Simulation transitions train an action-conditioned predictive model; candidate action sequences produce predicted futures that can be evaluated before a control input is sent back to the simulator">
-<defs><marker id="wm-arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#68777b"/></marker></defs>
-<g font-family="Segoe UI, sans-serif" fill="#22282b">
-<rect x="12" y="34" width="190" height="105" fill="#fff" stroke="#aeb9bd" stroke-width="2"/><text x="107" y="64" text-anchor="middle" font-size="16" font-weight="700">Simulator data</text><text x="107" y="91" text-anchor="middle" font-size="13">state / observation</text><text x="107" y="115" text-anchor="middle" font-size="13">action -> next state</text>
-<rect x="245" y="34" width="190" height="105" fill="#fff" stroke="#aeb9bd" stroke-width="2"/><text x="340" y="64" text-anchor="middle" font-size="16" font-weight="700">Predictive model</text><text x="340" y="91" text-anchor="middle" font-size="13">history + candidate action</text><text x="340" y="115" text-anchor="middle" font-size="13">predicted future</text>
-<rect x="478" y="34" width="190" height="105" fill="#fff" stroke="#aeb9bd" stroke-width="2"/><text x="573" y="64" text-anchor="middle" font-size="16" font-weight="700">Action evaluation</text><text x="573" y="91" text-anchor="middle" font-size="13">compare possible outcomes</text><text x="573" y="115" text-anchor="middle" font-size="13">select a control input</text>
-<rect x="711" y="34" width="177" height="105" fill="#fff" stroke="#aeb9bd" stroke-width="2"/><text x="799" y="64" text-anchor="middle" font-size="16" font-weight="700">Quadrotor</text><text x="799" y="91" text-anchor="middle" font-size="13">apply control</text><text x="799" y="115" text-anchor="middle" font-size="13">observe next outcome</text>
-</g>
-<path d="M202 87 H237 M435 87 H470 M668 87 H703" stroke="#68777b" stroke-width="2" marker-end="url(#wm-arrow)"/>
-<path d="M799 149 C799 188 107 188 107 149" fill="none" stroke="#68777b" stroke-width="2" marker-end="url(#wm-arrow)"/><text x="451" y="181" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="13" fill="#606a70">Observed transitions can also be reused to train and assess the model</text>
-</svg></div>
-<p>The model need not reproduce every simulator detail. The useful question is whether its predictions preserve the information needed to compare actions and anticipate important outcomes. This also makes it possible to study a model as a learned representation of the quadrotor-environment interaction, rather than only as a source of predicted coordinates.</p>
-</section>
-<section class="card" id="data"><h2>3. Simulation Data</h2>
-<p>The simulator can provide controlled trajectories containing actions and resulting states or sensor observations. Data can be collected under different control behaviors and environment settings, then separated into training and held-out evaluation sets. A predictive model can be trained from these transitions without requiring the surveying reward.</p>
-<p>The shared simulator also provides reference outcomes for checking predictions. Environment seeds, task settings, and vehicle parameters should be recorded with each trajectory so that prediction quality can be compared across familiar and held-out conditions.</p>
-</section>
-<section class="card" id="evaluation"><h2>4. Evaluation</h2>
-<div class="grid2">
-<div class="mini"><h3>Prediction quality</h3><p>Measure one-step and multi-step prediction error on held-out trajectories. Compare errors across state variables and the length of the prediction horizon.</p></div>
-<div class="mini"><h3>Action usefulness</h3><p>Check whether predicted outcomes rank candidate actions in the same order as outcomes measured by running those actions in the simulator.</p></div>
-<div class="mini"><h3>Control performance</h3><p>If a controller uses the model, compare it with a model-free policy on the same tasks, seeds, and environment conditions.</p></div>
-<div class="mini"><h3>Robustness of predictions</h3><p>Test held-out obstacle layouts and vehicle settings, and report when prediction error grows enough to change an action choice.</p></div>
-</div>
-<p>These measurements answer different questions: accurate state prediction does not automatically mean better control, and good task performance alone does not show which features the model represented.</p>
-</section>
-<section class="card" id="limits"><h2>5. Scope and Limitations</h2>
-<p>This is a research direction, not a report of a trained world model. The simulator provides a place to collect data and compare predictions against known outcomes; it does not guarantee that a learned model will be accurate or useful for control.</p>
-<p>Prediction errors can compound over longer rollouts, and an action-selection method can exploit weaknesses in its learned model. Model accuracy, action-ranking quality, and closed-loop task performance should therefore be reported separately. The model can be specialized to quadrotor tasks without claiming that one model will solve every task.</p>
-</section>
-<p class="footer">This study shares the simulator foundation described in the <a href="FUNCTIONAL_SPEC.html">project overview</a>, while defining its own data, prediction targets, and evaluation.</p>
-</main></div></div></body></html>
+</div></div></body></html>
